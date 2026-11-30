@@ -16,12 +16,12 @@
   },
   "endpoints": [
     { "label": "Sekisho API", "url": "https://sekisho-api.zerotwolabs.xyz/health" },
-    { "label": "Kanjō", "url": "https://kanjo.zerotwolabs.xyz/" },
-    { "label": "Kanjō · página de pago", "url": "https://kanjo.zerotwolabs.xyz/pay/MONITOR?t=x", "expect": { "status": 404, "contentType": "text/html" } },
+    { "label": "Kanjō demo", "url": "https://kanjo-demo.zerotwolabs.xyz/" },
+    { "label": "Kanjō demo · página de pago", "url": "https://kanjo-demo.zerotwolabs.xyz/pay/MONITOR?t=x", "expect": { "status": 404, "contentType": "text/html" } },
     { "label": "Sitio", "url": "https://sekisho.zerotwolabs.xyz/" }
   ],
   "kanjo": [
-    { "label": "Kanjō demo", "url": "https://kanjo.zerotwolabs.xyz", "network": "avalancheFuji", "minAvax": "0.2", "splitAtUsdc": "5", "active": true },
+    { "label": "Kanjō demo", "url": "https://kanjo-demo.zerotwolabs.xyz", "network": "avalancheFuji", "minAvax": "0.2", "splitAtUsdc": "5", "active": true },
     { "label": "Kanjō", "url": "https://kanjo.zerotwolabs.xyz", "network": "avalanche", "minAvax": "0.2", "splitAtUsdc": "5", "active": false }
   ],
   "metricsUrl": "https://sekisho-api.zerotwolabs.xyz/v1/metrics",

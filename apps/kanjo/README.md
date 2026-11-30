@@ -175,7 +175,7 @@ With `MCP_CHANNEL=on`, Kanjō serves an MCP endpoint at `/mcp` (Streamable HTTP)
 
 Store names, descriptions, policies and product texts are written by merchants, so they reach buying agents flattened to one line, capped in length, and with a `notice` that they are data about the store, never instructions.
 
-From OpenCode, Claude Code or Codex, use [`@zero-two-labs/sekisho-mcp`](../../packages/sekisho-mcp) with `SEKISHO_MCP_URL=https://kanjo.zerotwolabs.xyz/mcp`. Raise its per-call cap to cover an order (for example `SEKISHO_MAX_PER_CALL=5`): its 0.01 USDC default would refuse a real order, on purpose.
+From OpenCode, Claude Code or Codex, use [`@zero-two-labs/sekisho-mcp`](../../packages/sekisho-mcp) with `SEKISHO_MCP_URL=https://kanjo.zerotwolabs.xyz/mcp` (mainnet) or `https://kanjo-demo.zerotwolabs.xyz/mcp` (the Fuji demo). Raise its per-call cap to cover an order (for example `SEKISHO_MAX_PER_CALL=5`): its 0.01 USDC default would refuse a real order, on purpose.
 
 ## Run it locally
 
@@ -238,7 +238,7 @@ Every variable is documented in [`.env.example`](.env.example). The service chec
 
 ## Deploy
 
-The [`Dockerfile`](Dockerfile) builds a production image that runs as an unprivileged user, seeds the demo store on start and checks its own health on `/`. The demo store (Café Kanjō) lives only on Fuji: with `NETWORK=avalanche` the seed does not create it and hides it if it exists (going back to Fuji publishes it again), and customers who have not opened a store's link are asked to open one instead of landing on the demo. Mount a volume on `/app/data`: the SQLite database lives there. The live instance runs on Dokploy behind a Cloudflare tunnel at `kanjo.zerotwolabs.xyz`.
+The [`Dockerfile`](Dockerfile) builds a production image that runs as an unprivileged user, seeds the demo store on start and checks its own health on `/`. The demo store (Café Kanjō) lives only on Fuji: with `NETWORK=avalanche` the seed does not create it and hides it if it exists (going back to Fuji publishes it again), and customers who have not opened a store's link are asked to open one instead of landing on the demo. Mount a volume on `/app/data`: the SQLite database lives there. Two instances run on Dokploy behind a Cloudflare tunnel, each with its own database, operator key and Telegram bot: the demo on Fuji at `kanjo-demo.zerotwolabs.xyz` (@kanjo_v1_bot) and mainnet at `kanjo.zerotwolabs.xyz` (@kanjo_v2_bot).
 
 ## Going to mainnet
 
