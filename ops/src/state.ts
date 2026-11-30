@@ -49,6 +49,7 @@ export function blindedPrefixes(errors: { key: string }[]): string[] {
     else if (source === "rpc" && network) prefixes.push(`avax:${network}:`, `split:${network}:`, `stale:${network}:`);
     else if (source === "balance" && network && addr) prefixes.push(`avax:${network}:${addr}`);
     else if (source === "vault" && network && addr) prefixes.push(`split:${network}:${addr}`, `stale:${network}:${addr}`);
+    else if (source === "kanjo" && network) prefixes.push(`kanjo:${network}:`, `avax:${network}:`, `split:${network}:`, `stale:${network}:`);
     else if (source === "services") prefixes.push("service:");
     else if (source === "ci") prefixes.push("ci:");
   }

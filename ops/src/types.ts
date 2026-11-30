@@ -10,6 +10,32 @@ export type Net = "avalanche" | "avalancheFuji";
 
 export const NET_LABEL: Record<Net, string> = { avalanche: "mainnet", avalancheFuji: "Fuji" };
 
+/**
+ * Una instancia de Kanjō. El monitor lee su `GET /status` y de ahí saca el operador y las tiendas
+ * publicadas, así cada tienda nueva queda vigilada sin editar watch.json. `active: false` = todavía
+ * no se lanza: se muestra en el reporte pero no se lee ni alerta.
+ */
+export interface KanjoWatch {
+  label: string;
+  url: string;
+  network: Net;
+  minAvax: string;
+  splitAtUsdc: string;
+  active?: boolean;
+}
+
+/** Lo que responde `GET /status` de Kanjō. */
+export interface KanjoStatusJson {
+  service: string;
+  network: string;
+  chainId: number;
+  operator: Address;
+  stores: { id: string; merchant: Address; lastPaidAt: string | null }[];
+  outbox: { pending: number; oldestPendingMinutes: number | null; failed24h: number };
+  distributor: { lastRunAt: string | null; lastError: { at: string; message: string } | null };
+  paidOrders24h: number;
+}
+
 /** watch.json: qué se vigila. Solo direcciones públicas. */
 export interface Watch {
   networks: Partial<
@@ -28,6 +54,7 @@ export interface Watch {
    * (404 en HTML = la ruta existe; 404 en texto plano = la ruta desapareció).
    */
   endpoints: { label: string; url: string; expect?: EndpointExpect }[];
+  kanjo?: KanjoWatch[];
   metricsUrl: string;
   /** Directorio publicado en el sitio (ruta relativa a ops/). */
   servicesFile: string;
@@ -38,6 +65,10 @@ export interface Watch {
     metricsMaxLagBlocks: number;
     adminLookbackBlocks: number;
     remindEveryHours: number;
+    /** Minutos que puede esperar un aviso de Kanjō antes de alertar (default 30). */
+    kanjoOutboxMaxMinutes: number;
+    /** Minutos sin revisión del repartidor de Kanjō antes de alertar (default 60). */
+    kanjoDistributorMaxMinutes: number;
   };
 }
 
@@ -56,6 +87,8 @@ export interface Facts {
     lastPaymentAt: Date | null; // solo mainnet (sale de /v1/metrics)
   }[];
   endpoints: { label: string; url: string; ok: boolean; status?: number; ms?: number; error?: string }[];
+  /** Cada instancia de Kanjō: su /status si está activa y se pudo leer. */
+  kanjo: { label: string; url: string; network: Net; active: boolean; status?: KanjoStatusJson }[];
   metrics?: {
     syncing: boolean;
     syncedBlock: bigint | null;

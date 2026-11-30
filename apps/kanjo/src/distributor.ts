@@ -5,6 +5,7 @@ import { sekisho } from "./payments/usdc-sekisho.js";
 import { policyFromEnv } from "./distribution-policy.js";
 import { recentPreviousWallets } from "./wallet-link.js";
 import { oneLine } from "./errors.js";
+import { noteDistributorError, noteDistributorRun } from "./status.js";
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS distributions (
@@ -76,8 +77,10 @@ const distributor = createSekishoDistributor({
   merchants: () => merchantsToCheck(),
   policy: policyFromEnv(),
   log: (message) => console.log(message.replace("[sekisho]", "[distributor]")),
-  onError: (error, merchant) =>
-    console.error(`[distributor] ${merchant ?? "revisión"}: falló, se reintenta en la próxima revisión: ${oneLine(error)}`),
+  onError: (error, merchant) => {
+    noteDistributorError(`${merchant ?? "revisión"}: ${oneLine(error)}`);
+    console.error(`[distributor] ${merchant ?? "revisión"}: falló, se reintenta en la próxima revisión: ${oneLine(error)}`);
+  },
   onDistributed: ({ merchant, tx, total, fee, reason }) => {
     // Un vault por vendedor: el reparto se anota en la primera tienda de ese vendedor
     const store = listVaultOwners().find((s) => getAddress(s.merchant_address) === merchant);
@@ -98,6 +101,7 @@ export async function runDistribution(force = false): Promise<DistributionResult
   }
 
   const results = await distributor.check({ force });
+  noteDistributorRun();
   return results.map((result) => ({
     storeId:
       stores.find((s) => getAddress(s.merchant_address) === result.merchant)?.id ?? result.merchant,

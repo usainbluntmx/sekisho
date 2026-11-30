@@ -11,6 +11,8 @@ npm run check -- --summary    # Telegram: the full report
 
 What it watches is in [`watch.json`](watch.json) (public addresses, minimum balances, split thresholds).
 
+**Kanjō is read from its own `GET /status`.** Each entry in `kanjo` names an instance (URL, network, minimum AVAX, split threshold). The monitor reads its status and adds its operator and every published store's wallet to the balance and split checks, so a new store is watched without editing `watch.json`. An entry with `"active": false` (the mainnet instance until launch) is listed in the report but not read and never alerts. If a `/status` cannot be read, the alerts that depend on it stay open instead of being reported as resolved.
+
 | Alert | Condition |
 | --- | --- |
 | Low AVAX | An operator is below its `minAvax`: without gas, payments are not settled |
@@ -20,6 +22,9 @@ What it watches is in [`watch.json`](watch.json) (public addresses, minimum bala
 | Admin event | Fee, treasury or ownership change on the factory; any executed transaction or owner change on the Safe |
 | Service broken | A service in [`services.json`](../apps/web/public/services.json) no longer answers a `402` with the listed price, network, USDC and vault (checked without paying) |
 | CI failed | The last `CI` run on `main` did not succeed |
+| Kanjō: wrong network | An instance's `/status` answers with a network other than the one in `watch.json` (for example the demo and mainnet swapped domains) |
+| Kanjō: notices failing | A notice to a customer or merchant failed in the last 24 h, or one has been waiting more than `kanjoOutboxMaxMinutes` (30) |
+| Kanjō: splitter stopped | The splitter has not checked the vaults for more than `kanjoDistributorMaxMinutes` (60); it normally checks every 15 min |
 
 ## Telegram
 

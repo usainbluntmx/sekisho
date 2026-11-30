@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseEther, parseUnits, type Address, type Hash } from "viem";
 import { evaluate } from "../src/rules.js";
+import { withKanjo } from "../src/collect.js";
 import { blindedPrefixes, emptyState, loadState, planNotification, saveState } from "../src/state.js";
 import { formatNotification, formatReport } from "../src/report.js";
 import { chunks, sendTelegram, telegramFromEnv } from "../src/telegram.js";
-import type { Facts, Watch } from "../src/types.js";
+import type { Facts, KanjoStatusJson, Watch } from "../src/types.js";
 import watchJson from "../watch.json" with { type: "json" };
 
 const rules = (watchJson as unknown as Watch).rules;
@@ -35,6 +36,7 @@ function healthy(): Facts {
       },
     ],
     endpoints: [{ label: "Sekisho API", url: "https://x/health", ok: true, status: 200, ms: 120 }],
+    kanjo: [],
     metrics: {
       syncing: false,
       syncedBlock: 1000n,
@@ -209,4 +211,78 @@ test("una alerta abierta no se da por resuelta si su fuente falló (SEKISHO-BUG-
   assert.deepEqual(blindedPrefixes([{ key: `balance:avalanche:${OPX}` }]), [`avax:avalanche:${OPX.toLowerCase()}`]);
   assert.deepEqual(blindedPrefixes([{ key: "metrics" }, { key: "ci" }, { key: "services" }]), ["metrics:", "ci:", "service:"]);
   assert.deepEqual(blindedPrefixes([{ key: "services:file" }]), ["service:"]);
+});
+
+const KANJO_OP = "0x9953e42a0bB322756017EE66AdfefA7315Da9a4a" as Address;
+const STORE_WALLET = "0x9dabBF114698bd9bFBF6222b9FD6Cd967ECD3850" as Address;
+function kanjoStatus(over: Partial<KanjoStatusJson> = {}): KanjoStatusJson {
+  return {
+    service: "Kanjō",
+    network: "avalanche",
+    chainId: 43114,
+    operator: KANJO_OP,
+    stores: [{ id: "tornillo", merchant: STORE_WALLET, lastPaidAt: "2026-11-02T10:00:00Z" }],
+    outbox: { pending: 0, oldestPendingMinutes: null, failed24h: 0 },
+    distributor: { lastRunAt: "2026-11-02T13:50:00Z", lastError: null },
+    paidOrders24h: 1,
+    ...over,
+  };
+}
+const kanjoEntry = (status?: KanjoStatusJson, active = true) => ({ label: "Kanjō", url: "https://kanjo.x", network: "avalanche" as const, active, status });
+
+test("Kanjō sano no alerta y aparece en el reporte con sus tiendas", () => {
+  const f = healthy();
+  f.kanjo = [kanjoEntry(kanjoStatus()), { ...kanjoEntry(undefined, false), label: "Kanjō demo", network: "avalancheFuji" }];
+  assert.deepEqual(evaluate(f, rules), []);
+  const report = formatReport(f, []);
+  assert.match(report, /mainnet · Kanjō: 1 tienda\(s\) publicada\(s\) · 1 pedido\(s\) pagado\(s\) en 24 h/);
+  assert.match(report, /Fuji · Kanjō demo: inactiva/);
+});
+
+test("Kanjō: red cruzada, avisos fallidos o atascados y repartidor detenido alertan", () => {
+  const f = healthy();
+  f.kanjo = [kanjoEntry(kanjoStatus({ network: "avalancheFuji", chainId: 43113 }))];
+  assert.deepEqual(evaluate(f, rules).map((a) => a.key), ["kanjo:avalanche:network"]);
+
+  f.kanjo = [
+    kanjoEntry(
+      kanjoStatus({
+        outbox: { pending: 3, oldestPendingMinutes: 45, failed24h: 2 },
+        distributor: { lastRunAt: "2026-11-02T12:30:00Z", lastError: { at: "2026-11-02T12:30:00Z", message: "timeout" } },
+      })
+    ),
+  ];
+  assert.deepEqual(evaluate(f, rules).map((a) => a.key), ["kanjo:avalanche:outbox-failed", "kanjo:avalanche:outbox-stuck", "kanjo:avalanche:distributor"]);
+  assert.match(formatReport(f, []), /Último error del repartidor .*: timeout/);
+});
+
+test("withKanjo suma el operador y las tiendas de Kanjō sin duplicar direcciones", () => {
+  const watch = structuredClone(watchJson) as unknown as Watch;
+  const status = kanjoStatus({ stores: [{ id: "tornillo", merchant: STORE_WALLET, lastPaidAt: null }, { id: "dup", merchant: MERCHANT, lastPaidAt: null }] });
+  const targets = withKanjo(watch, [kanjoEntry(status)]);
+  const main = targets.avalanche!;
+  assert.ok(main.operators.some((o) => o.address === KANJO_OP && o.minAvax === "0.2"));
+  assert.ok(main.merchants.some((m) => m.address === STORE_WALLET && m.label === "Kanjō · tornillo" && m.splitAtUsdc === "5"));
+  assert.equal(main.merchants.filter((m) => m.address.toLowerCase() === MERCHANT.toLowerCase()).length, 1, "la wallet de sekisho-api no se duplica");
+  assert.equal(watch.networks.avalanche!.merchants.length, 1, "no modifica watch.json en memoria");
+
+  const fuji = withKanjo(watch, [{ ...kanjoEntry(kanjoStatus({ network: "avalancheFuji", chainId: 43113 })), label: "Kanjō demo", network: "avalancheFuji" as const }]);
+  assert.ok(fuji.avalancheFuji!.operators.length === 1, "crea la red de la demo aunque watch.json no la tenga");
+  const crossed = withKanjo(watch, [kanjoEntry(kanjoStatus({ network: "avalancheFuji" }))]);
+  assert.equal(crossed.avalanche!.operators.length, 1, "un Kanjō de otra red no aporta direcciones");
+  assert.deepEqual(withKanjo(watch, [kanjoEntry(undefined, false)]).avalanche!.operators.length, 1, "inactivo: no aporta nada");
+});
+
+test("si el /status de Kanjō no responde, sus alertas siguen abiertas en vez de 'resolverse'", () => {
+  const blind = blindedPrefixes([{ key: "kanjo:avalanche" }]);
+  const open = { key: `split:avalanche:${STORE_WALLET.toLowerCase()}`, text: "Reparto atrasado" };
+  const p1 = planNotification(emptyState(), [open, { key: "kanjo:avalanche:outbox-failed", text: "fallidos" }], NOW, 6);
+  const p2 = planNotification(p1.next, [], new Date(NOW.getTime() + 60_000), 6, blind);
+  assert.deepEqual(p2.resolved, []);
+  assert.ok(p2.next.alerts[open.key] && p2.next.alerts["kanjo:avalanche:outbox-failed"]);
+});
+
+test("watch.json: la instancia de mainnet empieza inactiva y la demo activa", () => {
+  const kanjo = (watchJson as unknown as Watch).kanjo!;
+  assert.deepEqual(kanjo.map((k) => [k.network, k.active]), [["avalancheFuji", true], ["avalanche", false]]);
 });

@@ -130,9 +130,6 @@ export async function recordRefund(storeId: string, orderId: string, tx: string)
   if (!read) return { ok: false, error: "Todavía no encuentro esa transacción en la red. Si la acabas de enviar, espera unos segundos y vuelve a intentarlo." };
   if (!read.success) return { ok: false, error: "Esa transacción falló en la red: no movió fondos." };
 
-  const paidAt = getOrder(info.orderId)!.order.paid_at;
-  if (paidAt && read.timestamp < sqliteSeconds(paidAt)) return { ok: false, error: "Esa transacción es anterior al pago del pedido; no puede ser su reembolso." };
-
   const wallets = storeWallets(storeId, store.merchant_address);
   const payers = new Set(info.payers.map((p) => p.toLowerCase()));
   const matching = read.transfers.filter((t) => wallets.has(t.from.toLowerCase()) && payers.has(t.to.toLowerCase()));
@@ -142,6 +139,11 @@ export async function recordRefund(storeId: string, orderId: string, tx: string)
       error: `En esa transacción no hay USDC enviado desde la wallet de tu tienda (${short(store.merchant_address)}) a la wallet que pagó (${info.payers.map(short).join(", ")}). El reembolso debe salir de tu wallet, no de un exchange.`,
     };
   }
+  // Después de revisar las transferencias: el hash del propio pago (que entra unos segundos antes de
+  // guardar paid_at) recibe el mensaje que explica el error de verdad, no "es anterior al pago"
+  const paidAt = getOrder(info.orderId)!.order.paid_at;
+  if (paidAt && read.timestamp < sqliteSeconds(paidAt)) return { ok: false, error: "Esa transacción es anterior al pago del pedido; no puede ser su reembolso." };
+
   const amount = matching.reduce((sum, t) => sum + t.value, 0n);
   if (amount > BigInt(Number.MAX_SAFE_INTEGER)) return { ok: false, error: "El monto de esa transacción no es válido." };
   const amountAtomic = Number(amount);

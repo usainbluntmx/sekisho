@@ -342,6 +342,8 @@ console.log("─── /ventas ───");
   check("Desde una wallet que no es de la tienda → no cuenta", /desde la wallet de tu tienda/.test(await refund(`${today.id} ${hash(3)}`)));
   check("Hacia una wallet que no pagó → no cuenta", /desde la wallet de tu tienda/.test(await refund(`${today.id} ${hash(4)}`)));
   check("Una transacción anterior al pago → no cuenta", /anterior al pago/.test(await refund(`${today.id} ${hash(5)}`)));
+  txs.set(hash(11), { success: true, timestamp: now() - 30, transfers: [transfer(payer, stranger.address, total)] });
+  check("El hash del propio pago → explica que no salió de la wallet de la tienda", /desde la wallet de tu tienda/.test(await refund(`${today.id} ${hash(11)}`)));
   check("Nada de lo rechazado quedó registrado", refunds.refundInfo(pepeId, today.id)!.refundedAtomic === 0);
   refunds.setRefundChain({ readTx: async () => { throw new Error("RPC caída"); } });
   check("Si la red no responde → lo dice y no registra", /no pude leer la red/.test(await refund(`${today.id} ${hash(6)}`)) && refunds.refundInfo(pepeId, today.id)!.refundedAtomic === 0);
@@ -395,6 +397,22 @@ process.env.ONBOARDING_MAX_DRAFTS = "0";
 check("Con el tope de borradores lleno → no se aceptan altas nuevas", /no estamos recibiendo/.test((await say("tg-5", "/vender"))!));
 process.env.MERCHANT_ONBOARDING = "off";
 check("Con MERCHANT_ONBOARDING=off, /vender va al agente", (await say("tg-6", "/vender")) === null);
+
+console.log("─── /status para el monitor ───");
+{
+  const status = await import("../status.js");
+  status.noteDistributorRun(new Date("2026-11-30T10:00:00Z"));
+  status.noteDistributorError("0xabc: The request took too long.\nstack…", new Date("2026-11-30T10:05:00Z"));
+  db.prepare("INSERT INTO outbox (dedupe_key, recipient, body, status) VALUES ('status:fail', 'tg-9', 'x', 'failed')").run();
+  const s = status.kanjoStatus({ network: "avalanche", chainId: 43114, operator: "0x9953e42a0bB322756017EE66AdfefA7315Da9a4a" });
+  const published = (db.prepare("SELECT COUNT(*) AS n FROM stores WHERE status = 'published'").get() as { n: number }).n;
+  check("Lista solo las tiendas publicadas, con su wallet", s.stores.length === Number(published) && s.stores.every((t) => /^0x[0-9a-fA-F]{40}$/.test(t.merchant)));
+  check("Red, chainId y operador", s.network === "avalanche" && s.chainId === 43114 && s.operator.startsWith("0x9953"));
+  check("Cuenta avisos pendientes y fallidos del último día", s.outbox.failed24h >= 1 && typeof s.outbox.pending === "number");
+  check("Salud del repartidor: última revisión y último error en una línea", s.distributor.lastRunAt === "2026-11-30T10:00:00.000Z" && s.distributor.lastError?.message === "0xabc: The request took too long.");
+  const json = JSON.stringify(s);
+  check("No expone ids de Telegram, nombres ni textos de avisos", !/tg-\d|Persona|"body"/.test(json));
+}
 
 console.log("─── Ticket mínimo ───");
 {

@@ -30,6 +30,37 @@ export function evaluate(facts: Facts, rules: Watch["rules"]): Alert[] {
     }
   }
 
+  for (const k of facts.kanjo) {
+    const s = k.status;
+    if (!s) continue;
+    const where = `${k.label} (${NET_LABEL[k.network]})`;
+    if (s.network !== k.network) {
+      alerts.push({
+        key: `kanjo:${k.network}:network`,
+        text: `${where} responde como ${s.network} (chainId ${s.chainId}) en ${k.url}: revisa NETWORK y el dominio de cada instancia.`,
+      });
+      continue;
+    }
+    if (s.outbox.failed24h > 0) {
+      alerts.push({
+        key: `kanjo:${k.network}:outbox-failed`,
+        text: `${where}: ${s.outbox.failed24h} aviso(s) a clientes o comercios fallaron en las últimas 24 h (Telegram o WhatsApp no los aceptó).`,
+      });
+    }
+    if (s.outbox.oldestPendingMinutes !== null && s.outbox.oldestPendingMinutes > rules.kanjoOutboxMaxMinutes) {
+      alerts.push({
+        key: `kanjo:${k.network}:outbox-stuck`,
+        text: `${where}: hay ${s.outbox.pending} aviso(s) sin enviar; el más viejo lleva ${s.outbox.oldestPendingMinutes} min.`,
+      });
+    }
+    if (s.distributor.lastRunAt && now - Date.parse(s.distributor.lastRunAt) > rules.kanjoDistributorMaxMinutes * 60_000) {
+      alerts.push({
+        key: `kanjo:${k.network}:distributor`,
+        text: `${where}: el repartidor no revisa los vaults desde ${s.distributor.lastRunAt} (revisa cada 15 min).`,
+      });
+    }
+  }
+
   const ageMin = parseUnits(rules.pendingAgeMinUsdc, 6);
   for (const v of facts.vaults) {
     const where = `${v.label} (${NET_LABEL[v.network]}, vault ${short(v.vault)})`;

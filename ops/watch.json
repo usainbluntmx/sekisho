@@ -1,5 +1,5 @@
 {
-  "$comment": "Qué vigila el monitor. Solo direcciones públicas: nunca pongas llaves aquí.",
+  "$comment": "Qué vigila el monitor. Solo direcciones públicas: nunca pongas llaves aquí. Kanjō aporta su operador y sus tiendas desde su /status.",
   "networks": {
     "avalanche": {
       "operators": [
@@ -12,14 +12,6 @@
         "factory": "0xeB43A8b678E0b4ee7f11bd2867bC8B5EaC9444A6",
         "safe": "0xbABB7B7C35438B2Ab646da3C820859062ACEA3Dc"
       }
-    },
-    "avalancheFuji": {
-      "operators": [
-        { "label": "operador Kanjō", "address": "0x0aD57dB2feC0ab359d821Ff1083c6747deD89A61", "minAvax": "0.2" }
-      ],
-      "merchants": [
-        { "label": "Café Kanjō", "address": "0xAdc41EBCd5e6cBaC36B688a1c447262A17c56dae", "splitAtUsdc": "5" }
-      ]
     }
   },
   "endpoints": [
@@ -27,6 +19,10 @@
     { "label": "Kanjō", "url": "https://kanjo.zerotwolabs.xyz/" },
     { "label": "Kanjō · página de pago", "url": "https://kanjo.zerotwolabs.xyz/pay/MONITOR?t=x", "expect": { "status": 404, "contentType": "text/html" } },
     { "label": "Sitio", "url": "https://sekisho.zerotwolabs.xyz/" }
+  ],
+  "kanjo": [
+    { "label": "Kanjō demo", "url": "https://kanjo.zerotwolabs.xyz", "network": "avalancheFuji", "minAvax": "0.2", "splitAtUsdc": "5", "active": true },
+    { "label": "Kanjō", "url": "https://kanjo.zerotwolabs.xyz", "network": "avalanche", "minAvax": "0.2", "splitAtUsdc": "5", "active": false }
   ],
   "metricsUrl": "https://sekisho-api.zerotwolabs.xyz/v1/metrics",
   "servicesFile": "../apps/web/public/services.json",
@@ -36,6 +32,8 @@
     "pendingAgeMinUsdc": "0.25",
     "metricsMaxLagBlocks": 900,
     "adminLookbackBlocks": 100000,
-    "remindEveryHours": 6
+    "remindEveryHours": 6,
+    "kanjoOutboxMaxMinutes": 30,
+    "kanjoDistributorMaxMinutes": 60
   }
 }

@@ -23,6 +23,7 @@ import { startDistributionScheduler } from "./distributor.js";
 import { NETWORK } from "./network.js";
 import { facilitator, operator, sekisho } from "./payments/usdc-sekisho.js";
 import { checkRpcChain, chainName } from "./rpc-guard.js";
+import { kanjoStatus } from "./status.js";
 import { registerMcp, MCP_PATH } from "./mcp.js";
 import { startOutboxWorker } from "./outbox.js";
 import { expireStaleDrafts, skipsChatLimit } from "./onboarding.js";
@@ -57,6 +58,12 @@ const app = new Hono();
 app.use("*", (c, next) => (c.req.path === VOICE_API_PATH ? next() : limitBody(c, next)));
 
 app.get("/", (c) => c.json({ service: "Kanjō", status: "ok" }));
+
+// Estado público para el monitor de ops (red, operador, tiendas publicadas, avisos y repartidor)
+app.get("/status", (c) => {
+  c.header("cache-control", "no-store");
+  return c.json(kanjoStatus({ network: NETWORK, chainId: sekisho.config.chain.id, operator: operator.address }));
+});
 
 // Archivos estáticos (bundle del checkout)
 app.use("/public/*", serveStatic({ root: "./" }));

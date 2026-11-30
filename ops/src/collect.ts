@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { probeService, validateDirectory, type Directory } from "./services.js";
-import type { EndpointExpect, Facts, Net, Watch } from "./types.js";
+import type { EndpointExpect, Facts, KanjoStatusJson, Net, Watch } from "./types.js";
 
 const OPS_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -85,6 +85,7 @@ export async function collect(
     balances: [],
     vaults: [],
     endpoints: [],
+    kanjo: [],
     admin: [],
     adminScannedTo: {},
     services: [],
@@ -106,8 +107,15 @@ export async function collect(
     (metrics?.vaults ?? []).map((v) => [v.vault.toLowerCase(), v.lastPaymentAt ? new Date(v.lastPaymentAt) : null])
   );
 
+  // Kanjō: su /status dice qué operador y qué tiendas vigilar (las tiendas nuevas entran solas)
+  const targets = withKanjo(watch, await readKanjo(watch, facts, fail));
+  const kanjoLastPaid = new Map<string, Date>();
+  for (const k of facts.kanjo) {
+    for (const s of k.status?.stores ?? []) if (s.lastPaidAt) kanjoLastPaid.set(`${k.network}:${s.merchant.toLowerCase()}`, new Date(s.lastPaidAt));
+  }
+
   const heads: Partial<Record<Net, bigint>> = {};
-  for (const [network, target] of Object.entries(watch.networks) as [Net, NonNullable<Watch["networks"][Net]>][]) {
+  for (const [network, target] of Object.entries(targets) as [Net, NonNullable<Watch["networks"][Net]>][]) {
     const rpcUrl = env[RPC_ENV[network]] || undefined;
     const sekisho = createSekishoClient({ network, rpcUrl });
     const client = sekisho.publicClient;
@@ -139,7 +147,10 @@ export async function collect(
           deployed: p.deployed,
           pending: p.total,
           splitAt: parseUnits(m.splitAtUsdc, 6),
-          lastPaymentAt: network === "avalanche" ? (lastPaymentByVault.get(p.vault.toLowerCase()) ?? null) : null,
+          lastPaymentAt:
+            (network === "avalanche" ? lastPaymentByVault.get(p.vault.toLowerCase()) : undefined) ??
+            kanjoLastPaid.get(`${network}:${m.address.toLowerCase()}`) ??
+            null,
         });
       } catch (error) {
         fail(`vault:${network}:${m.address}`, `el vault de ${m.label}`, error);
@@ -234,6 +245,47 @@ export async function collect(
   }
 
   return facts;
+}
+
+/** Lee el /status de cada Kanjō activo. Si no responde o es de otra red, queda en `errors`. */
+async function readKanjo(watch: Watch, facts: Facts, fail: (key: string, text: string, error: unknown) => void): Promise<Facts["kanjo"]> {
+  for (const k of watch.kanjo ?? []) {
+    const entry: Facts["kanjo"][number] = { label: k.label, url: k.url, network: k.network, active: k.active !== false };
+    facts.kanjo.push(entry);
+    if (!entry.active) continue;
+    try {
+      const res = await fetch(`${k.url.replace(/\/$/, "")}/status`, { signal: AbortSignal.timeout(10_000), headers: { "user-agent": "sekisho-ops" } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const status = (await res.json()) as KanjoStatusJson;
+      if (status.service !== "Kanjō" || !Array.isArray(status.stores)) throw new Error("la respuesta no es el /status de Kanjō");
+      entry.status = status;
+    } catch (error) {
+      fail(`kanjo:${k.network}`, `el estado de ${k.label} (${k.url}/status)`, error);
+    }
+  }
+  return facts.kanjo;
+}
+
+/**
+ * Agrega a lo que vigila watch.json el operador y las tiendas de cada Kanjō leído, sin duplicar
+ * direcciones. Un Kanjō que responde con otra red no aporta nada (la regla avisa del cruce).
+ */
+export function withKanjo(watch: Watch, kanjo: Facts["kanjo"]): Watch["networks"] {
+  const targets: Watch["networks"] = {};
+  for (const [net, t] of Object.entries(watch.networks) as [Net, NonNullable<Watch["networks"][Net]>][]) {
+    targets[net] = { ...t, operators: [...t.operators], merchants: [...t.merchants] };
+  }
+  for (const k of kanjo) {
+    const config = (watch.kanjo ?? []).find((w) => w.label === k.label && w.network === k.network);
+    if (!k.status || !config || k.status.network !== k.network) continue;
+    const t = (targets[k.network] ??= { operators: [], merchants: [] });
+    const has = (list: { address: Address }[], address: string) => list.some((x) => x.address.toLowerCase() === address.toLowerCase());
+    if (!has(t.operators, k.status.operator)) t.operators.push({ label: `operador ${k.label}`, address: k.status.operator, minAvax: config.minAvax });
+    for (const s of k.status.stores) {
+      if (!has(t.merchants, s.merchant)) t.merchants.push({ label: `${k.label} · ${s.id}`, address: s.merchant, splitAtUsdc: config.splitAtUsdc });
+    }
+  }
+  return targets;
 }
 
 /** null si la respuesta es la esperada; si no, el motivo en una línea. */

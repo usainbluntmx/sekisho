@@ -38,6 +38,27 @@ export function formatReport(facts: Facts, alerts: Alert[]): string {
     }
   } else lines.push("  (sin datos)");
 
+  lines.push("", "Kanjō");
+  if (facts.kanjo.length === 0) lines.push("  (sin instancias)");
+  for (const k of facts.kanjo) {
+    const head = `${NET_LABEL[k.network]} · ${k.label}`;
+    if (!k.active) {
+      lines.push(`  ⏸️ ${head}: inactiva (se activa al lanzar)`);
+      continue;
+    }
+    const s = k.status;
+    if (!s) {
+      lines.push(`  ⚠️ ${head}: sin datos de /status`);
+      continue;
+    }
+    const run = s.distributor.lastRunAt ? stamp(new Date(s.distributor.lastRunAt)) : "aún no";
+    lines.push(
+      `  ${head}: ${s.stores.length} tienda(s) publicada(s) · ${s.paidOrders24h} pedido(s) pagado(s) en 24 h`,
+      `    Avisos: ${s.outbox.pending} pendiente(s), ${s.outbox.failed24h} fallido(s) en 24 h · repartidor: última revisión ${run}`
+    );
+    if (s.distributor.lastError) lines.push(`    Último error del repartidor (${stamp(new Date(s.distributor.lastError.at))}): ${s.distributor.lastError.message}`);
+  }
+
   lines.push("", "Servicios");
   for (const e of facts.endpoints) {
     lines.push(`  ${e.ok ? "✅" : "⚠️"} ${e.label}: ${e.error ?? (e.status ? `HTTP ${e.status}` : "sin respuesta")}${e.ms !== undefined ? ` · ${e.ms} ms` : ""}`);
