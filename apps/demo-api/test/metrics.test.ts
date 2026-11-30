@@ -237,3 +237,35 @@ test("la fuente real arma bien los filtros de eth_getLogs", async () => {
   assert.equal(await source.txSelector(tx(7)), "0xe3ee160e");
   assert.equal(requests[3].method, "eth_getTransactionByHash");
 });
+
+test("un último bloque absurdo de la RPC no regresa el indexador (incidente del 24 nov)", async () => {
+  const head = { value: 1000n };
+  const chain = fakeChain({ head: 0n });
+  chain.source.blockNumber = async () => head.value;
+  chain.vault(VAULT_A, 150n);
+  chain.pay(VAULT_A, EXTERNAL, 1, 500n);
+  const logs: string[] = [];
+  const metrics = createMetricsIndexer({ source: chain.source, network: "avalancheFuji", chainId: 43113, factory: FACTORY, usdc: USDC, fromBlock: 100n, ownWallets: [OWN], log: (m) => logs.push(m) });
+
+  await metrics.sync();
+  assert.equal(metrics.snapshot().syncedBlock, "1000");
+
+  head.value = 13n; // lectura rota: muy por debajo de lo ya leído
+  await metrics.sync();
+  assert.equal(metrics.snapshot().syncedBlock, "1000", "no se regresa");
+  assert.equal(metrics.snapshot().headBlock, "1000", "tampoco anota el bloque absurdo como la punta de la cadena");
+  assert.ok(logs.some((l) => /respondió el bloque 13, menor que el ya leído \(1000\)/.test(l)));
+
+  chain.pay(VAULT_A, EXTERNAL, 2, 1100n);
+  head.value = 1200n; // la RPC vuelve a la normalidad
+  await metrics.sync();
+  assert.equal(metrics.snapshot().syncedBlock, "1200");
+  assert.equal(metrics.snapshot().totals.payments, 2);
+});
+
+test("una primera lectura anterior a la factory se ignora", async () => {
+  const chain = fakeChain({ head: 50n });
+  const metrics = indexer(chain.source);
+  await metrics.sync();
+  assert.equal(metrics.snapshot().syncedBlock, null);
+});

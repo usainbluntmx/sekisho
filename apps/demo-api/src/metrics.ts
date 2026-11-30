@@ -333,6 +333,15 @@ export function createMetricsIndexer(options: MetricsOptions): MetricsIndexer {
 
   async function runSync(): Promise<void> {
     const head = await source.blockNumber();
+    // Una RPC que falla puede responder un "último bloque" absurdo (el 24 nov 2026 llegó 1,313,168 con
+    // la cadena en ~101.7 M). Aceptarlo regresaba el indexador 100 M de bloques y lo dejaba atorado
+    // releyendo historia que las RPCs públicas no sirven. Un bloque menor al ya leído o anterior a la
+    // factory no es real: se ignora esta lectura y se reintenta en el siguiente ciclo.
+    const floor = syncedBlock ?? fromBlock - 1n;
+    if (head < floor) {
+      log(`[metrics] La RPC respondió el bloque ${head}, menor que el ya leído (${floor}): se ignora y se reintenta en el siguiente ciclo`);
+      return;
+    }
     headBlock = head;
     const start = syncedBlock === undefined ? fromBlock : syncedBlock + 1n;
     if (start <= head) {
