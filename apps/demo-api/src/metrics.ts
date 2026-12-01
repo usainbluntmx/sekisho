@@ -463,12 +463,15 @@ export function createMetricsIndexer(options: MetricsOptions): MetricsIndexer {
     };
   }
 
+  let announced = false;
   async function tick(): Promise<void> {
-    const first = updatedAt === undefined;
+    // Mientras dura la lectura inicial, cada ciclo espera la misma lectura: se anuncia una sola vez
+    const first = updatedAt === undefined && !announced;
     const started = Date.now();
     try {
       await sync();
-      if (first) {
+      if (first && !announced) {
+        announced = true;
         const s = snapshot();
         log(
           `[metrics] Lectura inicial lista en ${Math.round((Date.now() - started) / 1000)} s: ` +

@@ -282,7 +282,10 @@ test("si el /status de Kanjō no responde, sus alertas siguen abiertas en vez de
   assert.ok(p2.next.alerts[open.key] && p2.next.alerts["kanjo:avalanche:outbox-failed"]);
 });
 
-test("watch.json: la instancia de mainnet empieza inactiva y la demo activa", () => {
+test("watch.json: la demo y mainnet de Kanjō están activas, cada una en su dominio", () => {
   const kanjo = (watchJson as unknown as Watch).kanjo!;
-  assert.deepEqual(kanjo.map((k) => [k.network, k.active]), [["avalancheFuji", true], ["avalanche", false]]);
+  assert.deepEqual(kanjo.map((k) => [k.network, k.url, k.active]), [
+    ["avalancheFuji", "https://kanjo-demo.zerotwolabs.xyz", true],
+    ["avalanche", "https://kanjo.zerotwolabs.xyz", true],
+  ]);
 });
