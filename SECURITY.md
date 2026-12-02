@@ -37,9 +37,11 @@ Static analysis is not a substitute for a professional audit, which is recommend
 
 ## Known dependency advisories
 
-Production dependencies are audited in CI (`npm audit --omit=dev --audit-level=high`) for `sdk/`, `apps/kanjo/`, `apps/demo-api/` and `ops/`, which report 0 vulnerabilities. `apps/web/` runs the same check through [`scripts/audit-gate.mjs`](scripts/audit-gate.mjs), which also accepts exceptions listed in `audit-allowlist.json`, each with its advisory, the reason and an expiry date: once it expires, CI fails again. Any other high or critical advisory still fails.
+Production dependencies are audited in CI (`npm audit --omit=dev --audit-level=high`) for `sdk/`, `apps/kanjo/`, `apps/demo-api/`, `packages/sekisho-mcp/` and `ops/`, which report 0 vulnerabilities. `apps/web/` runs the same check through [`scripts/audit-gate.mjs`](scripts/audit-gate.mjs), which also accepts exceptions listed in `audit-allowlist.json`, each with its advisory, the reason and an expiry date: once it expires, CI fails again. Any other high or critical advisory still fails.
 
 Resolved: Hono advisories in `hono` ≤ 4.13.15 and `@hono/node-server` 2.0.0–2.1.5 (Nov 2026), fixed by moving to 4.13.16 and 2.1.8; Astro's own advisories ([GHSA-mh32-jxcr-mh9f](https://github.com/advisories/GHSA-mh32-jxcr-mh9f), [GHSA-r3h5-4585-7x3w](https://github.com/advisories/GHSA-r3h5-4585-7x3w)), fixed in Astro 7.4.12.
+
+Resolved: [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) (`ws` 8.0.0–8.22.2, high, memory exhaustion via automatic pong responses) and [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) (`cross-spawn` 7.0.0–7.0.6, critical, command injection on Windows batch files), Dec 2026. `ws` comes through viem, which pins 8.21.0 and has no release with a fixed version yet, so each package forces `ws` ^8.23.1 with npm `overrides` (a minor update within 8.x; Kanjō and the SDK only use HTTP transports). `cross-spawn` comes through the MCP SDK and moved to 7.1.2 with a plain `npm audit fix`. Remove the `ws` override once viem depends on a fixed `ws`. Packages installed from npm (`@zero-two-labs/sekisho`, `sekisho-mcp`) cannot carry the override to their users: they get the fix when viem updates.
 
 Resolved: [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) (`zod` < 4.6.6, high) came through `@x402/*` 2.28.0. `@x402/*` 2.29.0 requires zod ≥ 4.6.6; the SDK moved to it in 0.5.2.
 
