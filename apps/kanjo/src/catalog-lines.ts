@@ -1,11 +1,18 @@
 /**
  * Catálogo escrito en el chat, un producto por renglón:
- *   Nombre, precio[, kg][, existencias]
+ *   Nombre, precio[, unidad][, existencias o "sin límite"][ | descripción]
  *   Arrachera, 380, kg, 10
  *   Martillo de uña, 185, 6
+ *   Asesoría, 600, hora | Videollamada de 60 min
+ *   Página web básica, 4500, servicio, sin límite | Sitio de una página con dominio
+ * Unidades: kg (por kilo) o pieza, servicio, hora, sesión, paquete, día, mes, persona.
+ * Lo que no es una cosa física (servicio, hora…) no se agota si no se dicen existencias.
  * Se convierte al formato de archivo y se valida con las mismas reglas (parseCatalogFile).
  */
 import { parseCatalogFile, type CatalogFileResult } from "./catalog-file.js";
+import { isNotPhysical, toUnitLabel } from "./units.js";
+
+const UNLIMITED_WORDS = /^(sin limite|sin límite|ilimitado|ilimitada|ilimitados|ilimitadas|∞)$/i;
 
 export const MAX_LINES = 100;
 
@@ -25,23 +32,40 @@ export function parseCatalogLines(text: string, fxMxnPerUsdc?: number): CatalogF
 
   const problems: string[] = [];
   const items = lines.map((line, index) => {
-    const [name, price, ...rest] = line.split(",").map((f) => f.trim());
+    // Todo lo que va después de "|" es la descripción (puede llevar comas)
+    const bar = line.indexOf("|");
+    const head = bar >= 0 ? line.slice(0, bar) : line;
+    const description = bar >= 0 ? line.slice(bar + 1).trim() : "";
+    const [name, price, ...rest] = head.split(",").map((f) => f.trim());
     const item: Record<string, unknown> = { name: name ?? "", price: price === undefined ? undefined : cleanPrice(price) };
-    for (const token of rest) {
+    if (description) item.description = description;
+    for (const token of rest.filter(Boolean)) {
       const t = token.toLowerCase();
+      const label = toUnitLabel(t);
       if (["kg", "kilo", "kilos", "por kg", "por kilo"].includes(t)) item.unit = "kg";
-      else if (["pieza", "piezas", "pza", "pzas"].includes(t)) item.unit = "pieza";
+      else if (label) {
+        item.unit = "pieza";
+        if (label !== "pieza") item.unit_label = label;
+      } else if (UNLIMITED_WORDS.test(t)) item.unlimited = true;
       else if (/^\d+(\.\d+)?$/.test(t)) item.stock = Number(t);
-      else problems.push(`producto ${index + 1} (${name}) · no entendí "${token}" (va kg, pieza o un número de existencias)`);
+      else
+        problems.push(
+          `producto ${index + 1} (${name}) · no entendí "${token}" (va kg, pieza, servicio, hora, sesión, paquete, día, mes, persona, un número de existencias o "sin límite")`
+        );
     }
     if (price === undefined) problems.push(`producto ${index + 1} (${name}) · falta el precio: Nombre, precio`);
+    if (item.unlimited && item.stock !== undefined) problems.push(`producto ${index + 1} (${name}) · pon existencias o "sin límite", no las dos`);
     return item;
   });
   if (problems.length) return { ok: false, problems };
 
-  // Sin existencias: las de siempre (CATALOG_DEFAULT_STOCK piezas o kilos)
+  // Sin existencias: un servicio (hora, sesión…) no se agota; lo demás lleva las de siempre (CATALOG_DEFAULT_STOCK)
   const stock = Number(process.env.CATALOG_DEFAULT_STOCK ?? 20);
-  for (const item of items) item.stock ??= stock;
+  for (const item of items) {
+    if (item.unlimited || item.stock !== undefined) continue;
+    if (typeof item.unit_label === "string" && isNotPhysical(item.unit_label)) item.unlimited = true;
+    else item.stock = stock;
+  }
   return parseCatalogFile({ currency: "MXN", items }, fxMxnPerUsdc);
 }
 

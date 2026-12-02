@@ -16,6 +16,7 @@ import {
   getStoreByOwner,
   listProducts,
   listStoresByStatus,
+  minOrderAtomic,
   setCustomerStore,
   setStoreProfile,
   setStoreStatus,
@@ -23,8 +24,10 @@ import {
   salesSummary,
   STORE_ID_RE,
   walletProblem,
+  type Product,
   type Store,
 } from "./store.js";
+import { randomBytes } from "node:crypto";
 import {
   BUSINESS_TYPES,
   FULFILLMENT,
@@ -99,6 +102,8 @@ interface Draft {
   walletVerified?: boolean;
   /** Productos ya validados, esperando el "sí". */
   catalog?: CatalogItem[];
+  /** /productos reemplaza el catálogo; /agregar solo suma (o actualiza los que ya existen). */
+  catalogMode?: "replace" | "merge";
 }
 
 /** Sugerencias de giro (el comercio también puede escribir el suyo). */
@@ -250,7 +255,11 @@ function prompt(step: Step, draft: Draft, owner?: string): string {
       return (
         `¿A qué se dedica tu negocio? Elige un número o escríbelo con tus palabras (por ejemplo: diseño web, papelería, clases de inglés):\n` +
         TYPE_ORDER.map((t, i) => `${i + 1}. ${BUSINESS_TYPES[t]}`).join("\n") +
-        (draft.businessType ? `\n\nO escribe *igual* para dejar «${businessName({ businessType: draft.businessType, businessLabel: draft.businessLabel ?? "" })}».` : "")
+        (draft.businessType
+          ? draft.businessType === "otro" && !draft.businessLabel
+            ? "\n\nHoy tu tienda no tiene un giro definido: elige uno o escríbelo."
+            : `\n\nO escribe *igual* para dejar «${businessName({ businessType: draft.businessType, businessLabel: draft.businessLabel ?? "" })}».`
+          : "")
       );
     case "fulfillment":
       return (
@@ -280,13 +289,23 @@ function prompt(step: Step, draft: Draft, owner?: string): string {
       const example = template
         ? linesFromTemplate(template.catalog.items.slice(0, 4))
         : services
-          ? "Página web básica, 4500\nHora de asesoría, 600\nLogotipo, 1500"
+          ? "Página web básica, 4500, servicio | Sitio de una página con dominio\nAsesoría, 600, hora\nLogotipo, 1500, servicio"
           : "Producto de ejemplo, 50\nOtro producto, 120, kg, 5";
+      const intro =
+        draft.catalogMode === "merge"
+          ? "Mándame los productos *que quieres sumar*, uno por renglón. Los que ya tienes se quedan; si repites uno, se actualiza.\n\n"
+          : draft.catalogMode === "replace"
+            ? "⚠️ Esto *reemplaza todo tu catálogo*: lo que no vuelvas a mandar se quita. Para solo sumar productos, escribe /salir y luego /agregar.\n\nMándame tu catálogo completo, uno por renglón:\n\n"
+            : "Ahora tus productos. Mándamelos en un solo mensaje, *uno por renglón*:\n\n";
       return (
-        "Ahora tus productos. Mándamelos en un solo mensaje, *uno por renglón*:\n\n" +
-        "Nombre, precio en pesos, kg (si es por kilo), existencias\n\n" +
+        intro +
+        "Nombre, precio en pesos, unidad, existencias | descripción\n\n" +
         `Por ejemplo:\n${example}\n\n` +
-        "Sin «kg» se vende por pieza. Las existencias son opcionales. No uses comas en los precios (1200, no 1,200)."
+        "• *Unidad* (opcional): kg (por kilo), pieza, servicio, hora, sesión, paquete, día, mes o persona. Sin unidad, va por pieza.\n" +
+        "• *Existencias* (opcional): un número, o *sin límite*. Los servicios (hora, sesión…) no se agotan.\n" +
+        "• *Descripción* (opcional): después de una barra |.\n" +
+        "No uses comas en los precios (1200, no 1,200)." +
+        minOrderNote()
       );
     }
     default:
@@ -299,16 +318,67 @@ const NEAR_TELEGRAM_LIMIT = 3800;
 const SPLIT_HINT =
   "⚠️ Tu mensaje llegó casi al límite de Telegram (4096 caracteres). Si tu lista era más larga, Telegram la partió en otro mensaje y aquí falta el resto: revisa que estén todos tus productos, o mándame una lista más corta (nombres breves).";
 
-function catalogPreview(items: CatalogItem[], message = ""): string {
+/** El pedido mínimo, para que el comercio no ponga precios que nadie podría comprar solos. */
+function minOrderNote(): string {
+  const min = minOrderAtomic();
+  return min > 0 ? `\n\nℹ️ El pedido mínimo es de *${formatUsdc(min)} USDC*: lo que cueste menos, tu cliente lo tendrá que juntar con algo más.` : "";
+}
+
+function catalogPreview(items: CatalogItem[], message = "", mode?: Draft["catalogMode"]): string {
   // El precio en pesos de vuelta (≈) para que se note si algo se leyó mal, por ejemplo "1,200" como 1 peso
   const fx = Number(process.env.FX_MXN_PER_USDC);
   const mxn = (atomic: number) => (fx > 0 ? ` (≈${Math.round((atomic / 1_000_000) * fx)} MXN)` : "");
-  const lines = items.map(
-    (i) =>
-      `• ${i.name} — ${priceLabel(i.price_atomic, i.unit)}${mxn(i.price_atomic)}${i.stock !== undefined ? ` · hay ${formatQuantity(i.stock, i.unit)}` : ""}`
-  );
+  const min = minOrderAtomic();
+  const below = items.filter((i) => min > 0 && i.price_atomic < min);
+  const lines = items.map((i) => {
+    const stock = i.unlimited ? " · sin límite" : i.stock !== undefined ? ` · hay ${formatQuantity(i.stock, i.unit)}` : "";
+    const about = i.description ? `\n   ${i.description.length > 80 ? `${i.description.slice(0, 77)}…` : i.description}` : "";
+    return `• ${i.name} — ${priceLabel(i.price_atomic, i.unit, i.unit_label ?? "")}${mxn(i.price_atomic)}${stock}${about}`;
+  });
+  const minWarning = below.length
+    ? `\n\n⚠️ El pedido mínimo es de ${formatUsdc(min)} USDC. ${below.length === 1 ? `«${below[0].name}» cuesta menos` : `${below.length} productos cuestan menos`}: tu cliente tendrá que llevar más de uno o juntarlo con algo más. Si prefieres, súbele el precio.`
+    : "";
+  const effect = mode === "replace" ? "\n\n⚠️ Al guardar, lo que no esté en esta lista se quita de tu tienda." : mode === "merge" ? "\n\nSe suman a los que ya tienes." : "";
   const hint = message.length >= NEAR_TELEGRAM_LIMIT ? `\n\n${SPLIT_HINT}` : "";
-  return `${items.length} ${items.length === 1 ? "producto" : "productos"} (precios convertidos a USDC):\n${lines.join("\n")}${hint}\n\n¿Así está bien? Responde *sí* para guardarlos, o mándame la lista corregida.`;
+  return `${items.length} ${items.length === 1 ? "producto" : "productos"} (precios convertidos a USDC):\n${lines.join("\n")}${minWarning}${effect}${hint}\n\n¿Así está bien? Responde *sí* para guardarlos, o mándame la lista corregida.`;
+}
+
+/**
+ * Aviso al admin cuando una tienda publicada cambia su catálogo: lo nuevo, los precios que cambian
+ * y lo que se quita. Los cambios salen al momento; el admin revisa después (y tiene /baja).
+ */
+function notifyCatalogChange(store: Store, before: Product[], after: { added: string[]; priced: string[]; removed: string[] }): void {
+  if (store.status !== "published" || !adminId() || store.owner === adminId()) return;
+  const { added, priced, removed } = after;
+  if (!added.length && !priced.length && !removed.length) return;
+  const list = (title: string, items: string[]) => (items.length ? [`${title} (${items.length}):`, ...items.slice(0, 15).map((x) => `• ${x}`), items.length > 15 ? `… y ${items.length - 15} más` : ""] : []);
+  const body = [
+    `📦 *Catálogo actualizado* · ${store.name} (${store.id})`,
+    `Tenía ${before.length} producto(s).`,
+    ...list("Nuevos", added),
+    ...list("Precios", priced),
+    ...list("Quitados", removed),
+    "",
+    `Si algo no cuadra: /baja ${store.id} <motivo>`,
+  ]
+    .filter((l) => l !== "")
+    .join("\n");
+  enqueueNotification(`catalog:${store.id}:${Date.now()}:${randomBytes(3).toString("hex")}`, adminId(), body);
+}
+
+/** Qué cambia al guardar `items` sobre el catálogo actual. */
+function catalogChanges(before: Product[], items: CatalogItem[], mode: "replace" | "merge") {
+  const byName = new Map(before.map((p) => [normalizeName(p.name), p]));
+  const incoming = new Set(items.map((i) => normalizeName(i.name)));
+  const added: string[] = [];
+  const priced: string[] = [];
+  for (const i of items) {
+    const old = byName.get(normalizeName(i.name));
+    if (!old) added.push(`${i.name} — ${priceLabel(i.price_atomic, i.unit, i.unit_label ?? "")}`);
+    else if (old.price_atomic !== i.price_atomic) priced.push(`${i.name}: ${formatUsdc(old.price_atomic)} → ${formatUsdc(i.price_atomic)} USDC`);
+  }
+  const removed = mode === "replace" ? before.filter((p) => !incoming.has(normalizeName(p.name))).map((p) => p.name) : [];
+  return { added, priced, removed };
 }
 
 async function panel(store: Store): Promise<string> {
@@ -324,7 +394,9 @@ async function panel(store: Store): Promise<string> {
   lines.push(
     "",
     "/probar — habla con tu tienda como cliente",
-    "/productos — cambiar tus productos",
+    "/agregar — sumar productos sin tocar los demás",
+    "/quitar — quitar un producto",
+    "/productos — reemplazar tu catálogo completo",
     "/perfil — cambiar giro, entrega, dirección y horario",
     "/wallet — firmar tu wallet o cambiarla por otra",
     "/ventas — lo que llevas vendido",
@@ -351,7 +423,7 @@ function summaryForAdmin(store: Store): string {
       : "Dirección: sin local físico",
     `Horario: ${p.hours || "—"} · Tiempo: ${p.prepMinutes ? formatLeadTime(p.prepMinutes) : "—"}`,
     `Productos (${products.length}):`,
-    ...products.slice(0, 30).map((x) => `• ${x.name} — ${priceLabel(x.price_atomic, x.unit)}`),
+    ...products.slice(0, 30).map((x) => `• ${x.name} — ${priceLabel(x.price_atomic, x.unit, x.unit_label)}${x.unlimited ? " · sin límite" : ""}`),
     products.length > 30 ? `… y ${products.length - 30} más` : "",
     "",
     `/aprobar ${store.id}`,
@@ -568,6 +640,7 @@ export async function handleMerchant(from: string, text: string): Promise<string
   // ── Comandos del panel (tienda ya creada)
   if (store && message.startsWith("/")) {
     if (lower === "/reembolso" || lower.startsWith("/reembolso ")) return [await refundCommand(store, message)];
+    if (lower === "/quitar" || lower.startsWith("/quitar ")) return [removeProduct(store, message.slice("/quitar".length).trim())];
     const accepted = lower === "/enviar acepto";
     switch (accepted ? "/enviar" : lower) {
       case "/probar":
@@ -576,8 +649,12 @@ export async function handleMerchant(from: string, text: string): Promise<string
         end(from);
         return [`Ahora estás hablando con *${store.name}* como si fueras un cliente 🛒 Pide algo para probar.\n\nPara volver a tu panel: /vender`];
       case "/productos":
-        save(from, "catalog", { businessType: store.profile.businessType });
-        return [prompt("catalog", { businessType: store.profile.businessType })];
+      case "/agregar": {
+        const mode = lower === "/agregar" ? "merge" : "replace";
+        const next: Draft = { businessType: store.profile.businessType, fulfillment: store.profile.fulfillment, catalogMode: mode };
+        save(from, "catalog", next);
+        return [prompt("catalog", next)];
+      }
       case "/perfil": {
         const current = { businessType: store.profile.businessType, businessLabel: store.profile.businessLabel };
         save(from, "type", current);
@@ -717,7 +794,7 @@ export async function handleMerchant(from: string, text: string): Promise<string
         return [`Hay algo que corregir (no guardé nada):\n• ${parsed.problems.join("\n• ")}${hint}\n\nMándame la lista otra vez.`];
       }
       save(from, "catalogConfirm", { ...draft, catalog: parsed.items });
-      return [catalogPreview(parsed.items, message)];
+      return [catalogPreview(parsed.items, message, draft.catalogMode)];
     }
 
     case "catalogConfirm": {
@@ -726,17 +803,25 @@ export async function handleMerchant(from: string, text: string): Promise<string
         const parsed = parseCatalogLines(message);
         if (!parsed.ok) return [`Hay algo que corregir (no guardé nada):\n• ${parsed.problems.join("\n• ")}\n\nO responde *sí* para guardar la lista anterior.`];
         save(from, "catalogConfirm", { ...draft, catalog: parsed.items });
-        return [catalogPreview(parsed.items, message)];
+        return [catalogPreview(parsed.items, message, draft.catalogMode)];
       }
       const items = draft.catalog ?? [];
 
       // Tienda existente: reemplaza su catálogo (lo que no venga se desactiva)
       if (store) {
+        const mode = draft.catalogMode ?? "replace";
+        const before = listProducts(store.id);
+        const changes = catalogChanges(before, items, mode);
         const preview = savePreview({ storeId: store.id, source: "chat", currency: "MXN", items });
-        const result = applyCatalog(preview.id, "replace");
+        const result = applyCatalog(preview.id, mode);
+        notifyCatalogChange(store, before, changes);
         const note = backToDraftIfPending(store);
         save(from, "panel", {});
-        return [`✅ Productos guardados: ${result.added} nuevos, ${result.updated} actualizados, ${result.deactivated} quitados.${note}`, await panel(getStore(store.id)!)];
+        const summary =
+          mode === "merge"
+            ? `✅ Listo: ${result.added} nuevos y ${result.updated} actualizados. Tus demás productos siguen igual.`
+            : `✅ Productos guardados: ${result.added} nuevos, ${result.updated} actualizados, ${result.deactivated} quitados.`;
+        return [`${summary}${note}`, await panel(getStore(store.id)!)];
       }
 
       // Tienda nueva: se crea como borrador con su perfil y productos
@@ -953,4 +1038,26 @@ async function refundCommand(store: Store, message: string): Promise<string> {
     (result.customerNotified ? "\nYa le avisé a tu cliente." : "\nTu cliente compró por la web o con un agente de IA, así que no tengo un chat para avisarle.") +
     `\n\nComprobante: ${EXPLORER}/tx/${tx.toLowerCase()}`
   );
+}
+
+// ─────────────── /quitar ───────────────
+
+/** Quita un producto por su nombre (o el principio de su nombre, si solo hay uno así). Sin borrar ventas. */
+function removeProduct(store: Store, name: string): string {
+  const products = listProducts(store.id);
+  if (!name) {
+    if (!products.length) return "Tu tienda no tiene productos todavía. Súmalos con /agregar.";
+    return `¿Cuál quito? Escríbelo así: /quitar <nombre>\n\nTus productos:\n${products.slice(0, 40).map((p) => `• ${p.name}`).join("\n")}`;
+  }
+  const key = normalizeName(name);
+  const exact = products.filter((p) => normalizeName(p.name) === key);
+  const partial = exact.length ? exact : products.filter((p) => normalizeName(p.name).startsWith(key));
+  if (partial.length === 0) return `No encuentro «${name}» en tus productos. Escribe /quitar para ver la lista.`;
+  if (partial.length > 1) return `Hay varios que empiezan así:\n${partial.slice(0, 10).map((p) => `• ${p.name}`).join("\n")}\n\nEscribe el nombre completo.`;
+  const product = partial[0];
+  if (products.length === 1 && store.status === "published") return "Es tu único producto: tu tienda quedaría vacía. Suma otro con /agregar antes de quitar este.";
+  db.prepare("UPDATE products SET active = 0 WHERE id = ? AND store_id = ?").run(product.id, store.id);
+  notifyCatalogChange(store, products, { added: [], priced: [], removed: [product.name] });
+  const note = backToDraftIfPending(store);
+  return `✅ Quité «${product.name}». Las ventas que ya tenía se conservan.${note}`;
 }

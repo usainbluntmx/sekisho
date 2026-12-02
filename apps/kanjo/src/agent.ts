@@ -1,7 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { TOOLS, executeTool } from "./tools.js";
 import { getHistory, saveExchange } from "./memory.js";
-import { orderTtlMinutes, type Store } from "./store.js";
+import { minOrderAtomic, orderTtlMinutes, type Store } from "./store.js";
+import { formatUsdc } from "./money.js";
 import { businessName, profileForPrompt } from "./store-profile.js";
 
 const client = new Anthropic(); // lee ANTHROPIC_API_KEY del entorno
@@ -16,6 +17,14 @@ El cliente te está hablando por voz y tu respuesta se convertirá en audio:
 - No enumeres más de 3 productos. Si preguntan qué hay, menciona 2 o 3 opciones y di que el menú completo está a la vista.
 - Al resumir un pedido, di cantidades, productos y el total en una sola frase, y pregunta si lo confirma.
 - Al crear el pedido, incluye igual el id del pedido y el payment_url tal cual: el sistema los muestra en pantalla y no los lee en voz.`;
+
+/** El pedido mínimo, dicho antes de armar un pedido que no llegue (en vez de enterarse por el error). */
+function minOrderRule(): string {
+  const min = minOrderAtomic();
+  return min > 0
+    ? `\n- El pedido mínimo es de ${formatUsdc(min)} USDC. Si lo que pide el cliente suma menos, díselo antes de resumir y sugiérele agregar algo; no intentes crear el pedido.`
+    : "";
+}
 
 function buildSystemPrompt(store: Store, customerName: string): string {
   return `Eres el asistente de ventas por chat de "${store.name}" (${businessName(store.profile)}). Atiendes a ${customerName || "un cliente"}.
@@ -34,6 +43,7 @@ Reglas:
 - Interpreta "un", "una" o un producto sin cantidad como 1 unidad; no preguntes la cantidad si ya es clara.
 - Productos con unit "kg": el precio es por kilo y la cantidad va en kilos con decimales ("medio kilo" = 0.5, "250 gramos" = 0.25, "kilo y medio" = 1.5; mínimo 0.05). Si el cliente pide uno de estos sin decir cuánto, pregúntale cuántos kilos o gramos. Al resumir, di el peso y el importe de esa línea.
 - El cliente paga el peso que pidió; no prometas un peso exacto distinto ni ajustes después del pago.
+- Si un producto trae unit_label ("hora", "servicio", "sesión"…), di la cantidad con esa palabra ("2 horas de asesoría"). stock "sin límite" significa que no se agota: no hables de existencias.${minOrderRule()}
 - En el mismo turno en que uses order_create, llama antes a catalog_list para obtener los product_id reales.
 - Antes de crear un pedido, resume productos, cantidades y total, y pide confirmación explícita. Solo después usa order_create.
 - Al crear el pedido, comparte el id del pedido, el total y el link de pago (payment_url) tal cual, y avisa que el link vence en ${orderTtlMinutes()} minutos.

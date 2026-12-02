@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import { normalizeName, toAtomic, type CatalogItem } from "./catalog-normalize.js";
+import { UNIT_LABELS } from "./units.js";
 
 export const MAX_FILE_ITEMS = 200;
 
@@ -14,6 +15,8 @@ const itemSchema = z
     price: z.number({ error: "debe ser un número (sin $ ni comas)" }).positive("debe ser mayor a 0"),
     unit: z.enum(["pieza", "kg"]).default("pieza"),
     stock: z.number({ error: "debe ser un número" }).min(0, "no puede ser negativo").optional(),
+    unit_label: z.enum(UNIT_LABELS).optional(),
+    unlimited: z.boolean({ error: "debe ser true o false" }).optional(),
     category: z.string().trim().max(60, "máximo 60 caracteres").default(""),
     description: z.string().trim().max(400, "máximo 400 caracteres").default(""),
     image_url: z.string().trim().url("debe ser una URL completa (https://…)").optional(),
@@ -37,6 +40,8 @@ const FIELD_NAMES: Record<string, string> = {
   category: "sección",
   description: "descripción",
   image_url: "foto",
+  unit_label: "nombre de la unidad",
+  unlimited: "sin límite",
   currency: "moneda",
   items: "productos",
 };
@@ -94,7 +99,9 @@ export function parseCatalogFile(input: unknown, fxMxnPerUsdc = Number(process.e
         unit: item.unit,
         category: item.category,
         image_url: item.image_url ?? null,
-        ...(stock !== undefined ? { stock } : {}),
+        ...(stock !== undefined && !item.unlimited ? { stock } : {}),
+        ...(item.unit_label && item.unit === "pieza" ? { unit_label: item.unit_label } : {}),
+        ...(item.unlimited ? { unlimited: true } : {}),
       });
     } catch (error) {
       problems.push(`${label(index)} · ${(error as Error).message}`);

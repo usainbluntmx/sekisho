@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { db } from "./db.js";
 import { CATALOG_PROMPT, CATALOG_SCHEMA } from "./catalog-schema.js";
 import { normalizeItems, normalizeName, type CatalogItem } from "./catalog-normalize.js";
+import { UNLIMITED_STOCK } from "./units.js";
 
 const FIRECRAWL_URL = "https://api.firecrawl.dev/v2/scrape";
 
@@ -46,12 +47,14 @@ interface ExistingProduct {
   stock: number;
   category: string | null;
   image_url: string | null;
+  unit_label: string;
+  unlimited: number;
 }
 
 function activeProducts(storeId: string): ExistingProduct[] {
   return db
     .prepare(
-      "SELECT id, name, description, price_atomic, unit, stock, category, image_url FROM products WHERE store_id = ? AND active = 1"
+      "SELECT id, name, description, price_atomic, unit, stock, category, image_url, unit_label, unlimited FROM products WHERE store_id = ? AND active = 1"
     )
     .all(storeId) as unknown as ExistingProduct[];
 }
@@ -74,7 +77,9 @@ export function diffAgainstStore(storeId: string, items: CatalogItem[]): Catalog
       (item.stock !== undefined && found.stock !== item.stock) ||
       found.description !== item.description ||
       (found.category ?? "") !== item.category ||
-      (found.image_url ?? null) !== item.image_url
+      (found.image_url ?? null) !== item.image_url ||
+      found.unit_label !== (item.unit_label ?? "") ||
+      Boolean(found.unlimited) !== Boolean(item.unlimited)
     ) updated++;
     else unchanged++;
   }
@@ -177,8 +182,9 @@ export function applyCatalog(
   db.exec("BEGIN");
   try {
     const insert = db.prepare(
-      "INSERT INTO products (store_id, name, description, price_atomic, unit, stock, category, image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO products (store_id, name, description, price_atomic, unit, stock, category, image_url, unit_label, unlimited) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     );
+    const setKind = db.prepare("UPDATE products SET unit_label = ?, unlimited = ? WHERE id = ?");
     const update = db.prepare(
       "UPDATE products SET name = ?, description = ?, price_atomic = ?, category = ?, image_url = ? WHERE id = ?"
     );
@@ -188,17 +194,25 @@ export function applyCatalog(
     for (const item of items) {
       const unit = item.unit ?? "pieza"; // importaciones guardadas antes de existir la unidad
       const found = current.get(normalizeName(item.name));
+      const label = unit === "pieza" ? (item.unit_label ?? "") : "";
+      const unlimited = item.unlimited ? 1 : 0;
       if (found) {
         update.run(item.name, item.description, item.price_atomic, item.category, item.image_url, found.id);
-        if (found.unit !== unit) {
+        setKind.run(label, unlimited, found.id);
+        if (unlimited) {
+          setStock.run(UNLIMITED_STOCK, found.id); // un servicio no se agota
+        } else if (found.unit !== unit) {
           changeUnit.run(unit, item.stock ?? stockFor(unit), found.id);
           if (item.stock === undefined) unitChanged.push(item.name);
         } else if (item.stock !== undefined) {
           setStock.run(item.stock, found.id); // el archivo trae el conteo real de la tienda
+        } else if (found.unlimited) {
+          setStock.run(stockFor(unit), found.id); // dejó de ser "sin límite" sin decir cuántos hay
         }
         updated++;
       } else {
-        insert.run(row.store_id, item.name, item.description, item.price_atomic, unit, item.stock ?? stockFor(unit), item.category, item.image_url);
+        const stock0 = unlimited ? UNLIMITED_STOCK : (item.stock ?? stockFor(unit));
+        insert.run(row.store_id, item.name, item.description, item.price_atomic, unit, stock0, item.category, item.image_url, label, unlimited);
         added++;
       }
     }

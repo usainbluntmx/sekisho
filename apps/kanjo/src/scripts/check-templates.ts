@@ -56,6 +56,12 @@ check("Catálogo vacío → error", /no tiene productos/.test(problems({ items: 
 check("Moneda que no existe → error", /moneda: debe ser uno de MXN, USD, USDC/.test(problems({ currency: "EUR", items: [item] })));
 check("MXN sin tipo de cambio → error que dice qué falta", /FX_MXN_PER_USDC/.test((() => { const r = parseCatalogFile({ items: [item] }, NaN); return r.ok ? "" : r.problems.join(); })()));
 check("En USD no necesita tipo de cambio", parseCatalogFile({ currency: "USD", items: [{ ...item, price: 10 }] }, NaN).ok);
+{
+  const svc = parseCatalogFile({ currency: "USD", items: [{ name: "Asesoría", price: 30, unit_label: "hora", unlimited: true, stock: 3 }] }, NaN);
+  check("Archivo: unit_label 'hora' y unlimited → sin límite (se ignoran las existencias)", svc.ok && svc.items[0].unit_label === "hora" && svc.items[0].unlimited === true && svc.items[0].stock === undefined);
+  const bad = parseCatalogFile({ currency: "USD", items: [{ name: "X", price: 1, unit_label: "docena" }] }, NaN);
+  check("Archivo: una unidad que no existe → dice cuáles valen", !bad.ok && /nombre de la unidad: debe ser uno de pieza, servicio, hora/.test(bad.problems.join(" ")));
+}
 
 console.log("─── Cargar en una tienda ───");
 db.prepare("INSERT INTO stores (id, name, merchant_address) VALUES ('don-pepe', 'Carnicería Don Pepe', '0x0000000000000000000000000000000000000001')").run();

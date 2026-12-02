@@ -57,9 +57,46 @@ export function itemLabel(name: string, base: number, unit: Unit): string {
   return unit === "kg" ? `${name} · ${formatQuantity(base, unit)}` : `${base} × ${name}`;
 }
 
-/** "2.43 USDC" · "8.11 USDC / kg" */
-export function priceLabel(priceAtomic: number, unit: Unit): string {
-  return `${formatUsdc(priceAtomic)} USDC${unit === "kg" ? " / kg" : ""}`;
+/** "2.43 USDC" · "8.11 USDC / kg" · "32.26 USDC / hora" */
+export function priceLabel(priceAtomic: number, unit: Unit, label = ""): string {
+  const per = unit === "kg" ? " / kg" : label && label !== "pieza" ? ` / ${label}` : "";
+  return `${formatUsdc(priceAtomic)} USDC${per}`;
+}
+
+/**
+ * Cómo se nombra lo que se vende por pieza (se guarda aparte de `unit`, que solo dice si se cuenta
+ * en piezas o en gramos). Las que no son cosas físicas no se agotan por defecto.
+ */
+export const UNIT_LABELS = ["pieza", "servicio", "hora", "sesión", "paquete", "día", "mes", "persona"] as const;
+export type UnitLabel = (typeof UNIT_LABELS)[number];
+const NOT_PHYSICAL = new Set<string>(["servicio", "hora", "sesión", "día", "mes", "persona"]);
+export const isNotPhysical = (label: string) => NOT_PHYSICAL.has(label);
+
+/** Existencias de un producto que no se agota: alcanzan para siempre y no se muestran como número. */
+export const UNLIMITED_STOCK = 1_000_000;
+
+const LABEL_WORDS: Record<string, UnitLabel> = {
+  pieza: "pieza", piezas: "pieza", pza: "pieza", pzas: "pieza",
+  servicio: "servicio", servicios: "servicio",
+  hora: "hora", horas: "hora", hr: "hora", hrs: "hora",
+  sesion: "sesión", sesiones: "sesión",
+  paquete: "paquete", paquetes: "paquete", pack: "paquete",
+  dia: "día", dias: "día",
+  mes: "mes", meses: "mes", mensual: "mes",
+  persona: "persona", personas: "persona",
+};
+
+/** "Horas", "sesion", "pzas" → la etiqueta; undefined si no es una de las que conocemos. */
+export function toUnitLabel(word: string): UnitLabel | undefined {
+  const key = word.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return LABEL_WORDS[key];
+}
+
+/** Lo que hay de un producto, para mostrar: "sin límite", "agotado", "3" o "1.25 kg". */
+export function stockText(p: { stock: number; unit: Unit; unlimited?: number | boolean }): string {
+  if (p.unlimited) return "sin límite";
+  if (p.stock <= 0) return "agotado";
+  return formatQuantity(p.stock, p.unit);
 }
 
 /**

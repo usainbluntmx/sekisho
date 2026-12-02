@@ -43,7 +43,7 @@ export const TOOLS: Anthropic.Tool[] = [
     name: "catalog_list",
     description:
       "Devuelve el catálogo actual de la tienda: id de producto, nombre, descripción, unidad (pieza o kg), precio en USDC y disponibilidad. " +
-      "Si unit es \"kg\", el precio es por kilo y stock está en kg. " +
+      "Si unit es \"kg\", el precio es por kilo y stock está en kg. Si viene unit_label (hora, servicio, sesión…), el precio es por esa unidad. stock \"sin límite\" = no se agota. " +
       "Úsala siempre antes de mencionar productos o precios, y cuando el cliente pregunte qué hay, cuánto cuesta algo o si hay existencias. " +
       "Nunca inventes productos ni precios: usa únicamente lo que devuelve esta herramienta.",
     input_schema: { type: "object", properties: {} },
@@ -107,9 +107,9 @@ export function executeTool(name: string, input: unknown, ctx: ToolContext): Too
           ...(p.category ? { category: p.category } : {}),
           unit: p.unit,
           price_usdc: formatUsdc(p.price_atomic),
-          ...(p.unit === "kg" ? { price_per: "kg" } : {}),
-          available: p.stock > 0,
-          stock: fromBase(p.stock, p.unit),
+          ...(p.unit === "kg" ? { price_per: "kg" } : p.unit_label ? { unit_label: p.unit_label, price_per: p.unit_label } : {}),
+          available: Boolean(p.unlimited) || p.stock > 0,
+          stock: p.unlimited ? "sin límite" : fromBase(p.stock, p.unit),
         }));
         return { content: JSON.stringify(products) };
       }

@@ -14,6 +14,10 @@ export interface CatalogItem {
   image_url: string | null;
   /** Existencias en unidades base (piezas o gramos). Solo vienen de un archivo; la importación web no las trae. */
   stock?: number;
+  /** Cómo se nombra la unidad ("hora", "servicio"); vacío o ausente = pieza o kg. */
+  unit_label?: string;
+  /** No se agota (servicios). */
+  unlimited?: boolean;
 }
 
 /** Mínimo por producto: 0.01 USDC. */

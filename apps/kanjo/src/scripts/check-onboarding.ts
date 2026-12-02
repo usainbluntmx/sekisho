@@ -467,6 +467,80 @@ console.log("─── Negocio en línea con giro libre (paso 59) ───");
   if (prevMax !== undefined) process.env.ONBOARDING_MAX_DRAFTS = prevMax;
 }
 
+console.log("─── Catálogo flexible (paso 60) ───");
+{
+  const { parseCatalogLines } = await import("../catalog-lines.js");
+  const one = (text: string) => {
+    const r = parseCatalogLines(text, 18.5);
+    return r.ok ? r.items[0] : r.problems.join(" | ");
+  };
+  const hour = one("Asesoría, 600, horas | Videollamada de 60 min, con grabación");
+  check("Unidad 'horas' + descripción con comas después de |", typeof hour === "object" && hour.unit === "pieza" && hour.unit_label === "hora" && hour.unlimited === true && hour.description === "Videollamada de 60 min, con grabación");
+  const svc = one("Página web, 4500, servicio, sin límite");
+  check("'sin límite' explícito", typeof svc === "object" && svc.unlimited === true && svc.stock === undefined);
+  const box = one("Caja de regalo, 100, paquete");
+  check("Un paquete es físico: sin existencias toma las de siempre (20)", typeof box === "object" && box.unit_label === "paquete" && !box.unlimited && box.stock === 20);
+  const hours5 = one("Clase, 300, sesión, 5");
+  check("Un servicio con existencias (cupo) usa ese número", typeof hours5 === "object" && hours5.unit_label === "sesión" && !hours5.unlimited && hours5.stock === 5);
+  check("Existencias y 'sin límite' a la vez → error", /no las dos/.test(String(one("X, 10, sin límite, 5"))));
+  check("Una unidad desconocida → dice cuáles valen", /servicio, hora, sesión/.test(String(one("Y, 10, docena"))));
+  const kg = one("Arrachera, 380, kg, 10");
+  check("Lo de siempre sigue igual (kg con existencias)", typeof kg === "object" && kg.unit === "kg" && kg.stock === 10000 && !kg.unit_label);
+
+  const prevMax = process.env.ONBOARDING_MAX_DRAFTS;
+  process.env.MERCHANT_ONBOARDING = "on";
+  delete process.env.ONBOARDING_MAX_DRAFTS;
+  process.env.MIN_ORDER_USDC = "0.5";
+  const WEB = "tg-60";
+  const shop = store.getStoreByOwner(WEB)!;
+  if (shop.status !== "pending") { await say(WEB, "/vender"); await say(WEB, "/enviar acepto"); }
+  await say(ADMIN, `/aprobar ${shop.id}`);
+  check("(la tienda en línea queda publicada para probar)", store.getStore(shop.id)!.status === "published");
+  const adminNotice = () => db.prepare("SELECT body FROM outbox WHERE recipient = ? AND dedupe_key LIKE 'catalog:%' ORDER BY id DESC").get(ADMIN) as { body: string } | undefined;
+  const panel60 = (await say(WEB, "/vender"))!;
+  check("El panel ofrece /agregar, /quitar y aclara que /productos reemplaza todo", /\/agregar — sumar productos/.test(panel60) && /\/quitar — quitar un producto/.test(panel60) && /\/productos — reemplazar tu catálogo completo/.test(panel60));
+  const addPrompt = (await say(WEB, "/agregar"))!;
+  check("/agregar explica que solo suma, las unidades, 'sin límite', la | y el mínimo", /que quieres sumar/.test(addPrompt) && /hora, sesión/.test(addPrompt) && /sin límite/.test(addPrompt) && /barra \|/.test(addPrompt) && /pedido mínimo es de \*0\.50 USDC/.test(addPrompt));
+  const preview60 = (await say(WEB, "Asesoría, 600, hora | Videollamada de 60 min\nSticker, 5"))!;
+  check("Vista previa: precio por hora, 'sin límite', descripción y que se suman", /Asesoría — 32\.43 USDC \/ hora .*· sin límite\n   Videollamada de 60 min/.test(preview60) && /Se suman a los que ya tienes/.test(preview60));
+  check("…y avisa que el sticker cuesta menos que el pedido mínimo", /pedido mínimo es de 0\.50 USDC\. «Sticker» cuesta menos/.test(preview60));
+  const saved60 = (await say(WEB, "sí"))!;
+  const names = () => store.listProducts(shop.id).map((p) => p.name).sort();
+  check("«sí» suma sin quitar lo que había", /2 nuevos y 0 actualizados\. Tus demás productos siguen igual/.test(saved60) && JSON.stringify(names()) === JSON.stringify(["Asesoría", "Landing page", "Sticker"]));
+  const asesoria = store.listProducts(shop.id).find((p) => p.name === "Asesoría")!;
+  check("Se guarda la unidad 'hora', sin límite y la descripción", asesoria.unit_label === "hora" && asesoria.unlimited === 1 && asesoria.description === "Videollamada de 60 min");
+  check("Al admin le llega el aviso con lo nuevo (la tienda está publicada)", /Catálogo actualizado[\s\S]*Nuevos \(2\)[\s\S]*Asesoría — 32\.43 USDC \/ hora[\s\S]*\/baja/.test(adminNotice()?.body ?? ""));
+  const { executeTool } = await import("../tools.js");
+  const listed = JSON.parse(executeTool("catalog_list", {}, { storeId: shop.id, customerWaId: CLIENTE }).content) as Record<string, unknown>[];
+  const a = listed.find((x) => x.name === "Asesoría")!;
+  check("El agente ve la unidad 'hora', el precio por hora y 'sin límite'", a.unit_label === "hora" && a.price_per === "hora" && a.stock === "sin límite" && a.available === true);
+  const big = store.createOrder(shop.id, CLIENTE, [{ productId: asesoria.id, quantity: 50 }]).order;
+  check("Un servicio sin límite acepta cantidades grandes", big.total_atomic === asesoria.price_atomic * 50);
+
+  check("/quitar solo lista los productos", /Tus productos:[\s\S]*Sticker/.test((await say(WEB, "/quitar"))!));
+  check("/quitar con algo que no existe → lo dice", /No encuentro «Taza»/.test((await say(WEB, "/quitar Taza"))!));
+  check("/quitar por el principio del nombre quita ese producto", /Quité «Sticker»/.test((await say(WEB, "/quitar stick"))!) && !names().includes("Sticker"));
+  check("…y el admin recibe 'Quitados (1)'", /Quitados \(1\):\n• Sticker/.test(adminNotice()?.body ?? ""));
+
+  const replacePrompt = (await say(WEB, "/productos"))!;
+  check("/productos avisa que reemplaza todo y sugiere /agregar", /reemplaza todo tu catálogo/.test(replacePrompt) && /\/agregar/.test(replacePrompt));
+  check("La vista previa repite que lo demás se quita", /lo que no esté en esta lista se quita/.test((await say(WEB, "Asesoría, 650, hora"))!));
+  const replaced = (await say(WEB, "sí"))!;
+  check("Reemplazar: 1 actualizado y 1 quitado", /0 nuevos, 1 actualizados, 1 quitados/.test(replaced) && JSON.stringify(names()) === JSON.stringify(["Asesoría"]));
+  check("El admin ve el cambio de precio (antes → después) y lo quitado", /Precios \(1\):\n• Asesoría: 32\.43 → 35\.14 USDC[\s\S]*Quitados \(1\):\n• Landing page/.test(adminNotice()?.body ?? ""));
+  check("No deja una tienda publicada sin productos con /quitar", /único producto/.test((await say(WEB, "/quitar Asesoría"))!) && names().length === 1);
+  await say(WEB, "/salir");
+
+  const blank = "tg-62";
+  store.upsertCustomer(blank, "Sin giro");
+  store.createStore({ id: "sin-giro", name: "Sin giro", merchant: WALLET, status: "draft", owner: blank });
+  await say(blank, "/vender");
+  check("/perfil en una tienda sin giro dice 'no tiene un giro definido' (no «negocio»)", /no tiene un giro definido/.test((await say(blank, "/perfil"))!));
+  delete process.env.MIN_ORDER_USDC;
+  process.env.MERCHANT_ONBOARDING = "off";
+  if (prevMax !== undefined) process.env.ONBOARDING_MAX_DRAFTS = prevMax;
+}
+
 console.log("─── /status para el monitor ───");
 {
   const status = await import("../status.js");

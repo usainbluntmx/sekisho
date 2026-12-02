@@ -110,6 +110,9 @@ if (!hasColumn("stores", "contact")) {
 if (!hasColumn("products", "unit")) {
   db.exec("ALTER TABLE products ADD COLUMN unit TEXT NOT NULL DEFAULT 'pieza' CHECK (unit IN ('pieza', 'kg'))");
 }
+// Paso 60: cómo se nombra la unidad ("hora", "servicio"…) y productos que no se agotan (servicios)
+if (!hasColumn("products", "unit_label")) db.exec("ALTER TABLE products ADD COLUMN unit_label TEXT NOT NULL DEFAULT ''");
+if (!hasColumn("products", "unlimited")) db.exec("ALTER TABLE products ADD COLUMN unlimited INTEGER NOT NULL DEFAULT 0");
 if (!hasColumn("order_items", "unit")) {
   db.exec("ALTER TABLE order_items ADD COLUMN unit TEXT NOT NULL DEFAULT 'pieza' CHECK (unit IN ('pieza', 'kg'))");
 }

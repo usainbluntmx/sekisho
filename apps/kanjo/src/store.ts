@@ -43,6 +43,10 @@ export interface Product {
   /** Sección del menú (vacía si no se importó). */
   category: string;
   image_url: string | null;
+  /** Cómo se nombra la unidad ("hora", "servicio"); vacío = pieza o kg. */
+  unit_label: string;
+  /** 1 = no se agota (un servicio): sus existencias no se muestran ni se acaban. */
+  unlimited: number;
 }
 
 export interface Order {
