@@ -10,6 +10,7 @@ export const BUSINESS_TYPES = {
   abarrotes: "tienda de abarrotes",
   tlapaleria: "tlapalería",
   carniceria: "carnicería",
+  servicios: "servicios",
   otro: "negocio",
 } as const;
 export type BusinessType = keyof typeof BUSINESS_TYPES;
@@ -18,29 +19,42 @@ export const FULFILLMENT = {
   pickup: "solo recoger en la tienda",
   delivery: "solo entrega a domicilio",
   both: "recoger en la tienda o entrega a domicilio",
+  online: "en línea o digital: se entrega por chat, correo o link, sin dirección física",
+  arrange: "a coordinar con el cliente después del pago",
 } as const;
+export type Fulfillment = keyof typeof FULFILLMENT;
+
+/** Formas de entrega que necesitan una dirección para recoger / una zona de entrega. */
+export const needsAddress = (f: Fulfillment) => f === "pickup" || f === "both";
+export const needsDeliveryArea = (f: Fulfillment) => f === "delivery" || f === "both";
+
+/** Tiempo de entrega máximo: 60 días, en minutos. */
+export const MAX_LEAD_MINUTES = 60 * 24 * 60;
 
 const text = (max: number) => z.string().trim().max(max, `máximo ${max} caracteres`);
 
 const baseSchema = z
   .object({
     businessType: z.enum(Object.keys(BUSINESS_TYPES) as [BusinessType, ...BusinessType[]]).default("otro"),
+    /** El giro con las palabras del comercio ("diseño web", "papelería"). Vacío = el nombre de businessType. */
+    businessLabel: text(60).default(""),
     description: text(400).default(""),
     address: text(200).default(""),
     hours: text(200).default(""),
-    fulfillment: z.enum(["pickup", "delivery", "both"]).default("pickup"),
+    fulfillment: z.enum(Object.keys(FULFILLMENT) as [Fulfillment, ...Fulfillment[]]).default("pickup"),
     deliveryArea: text(200).default(""),
-    prepMinutes: z.number().int("debe ser un número entero").min(1).max(1440).optional(),
+    /** Tiempo de preparación o de entrega, en minutos (hasta 60 días). */
+    prepMinutes: z.number().int("debe ser un número entero").min(1).max(MAX_LEAD_MINUTES).optional(),
     policies: text(600).default(""),
     tone: text(200).default(""),
   })
   .strict();
 
 export const storeProfileSchema = baseSchema.superRefine((p, ctx) => {
-    if (p.fulfillment !== "pickup" && !p.deliveryArea) {
+    if (needsDeliveryArea(p.fulfillment) && !p.deliveryArea) {
       ctx.addIssue({ code: "custom", path: ["deliveryArea"], message: "con entrega a domicilio, di en qué zona entregas" });
     }
-    if (p.fulfillment !== "delivery" && !p.address) {
+    if (needsAddress(p.fulfillment) && !p.address) {
       ctx.addIssue({ code: "custom", path: ["address"], message: "para recoger en tienda, el cliente necesita la dirección" });
     }
   });
@@ -50,6 +64,7 @@ export type StoreProfile = z.infer<typeof storeProfileSchema>;
 /** Perfil vacío: válido para guardar en la base, aunque todavía no esté completo. */
 export const EMPTY_PROFILE: StoreProfile = {
   businessType: "otro",
+  businessLabel: "",
   description: "",
   address: "",
   hours: "",
@@ -61,12 +76,13 @@ export const EMPTY_PROFILE: StoreProfile = {
 
 const FIELD_NAMES: Record<string, string> = {
   businessType: "giro",
+  businessLabel: "giro",
   description: "descripción",
   address: "dirección",
   hours: "horario",
   fulfillment: "entrega",
   deliveryArea: "zona de entrega",
-  prepMinutes: "tiempo de preparación (minutos)",
+  prepMinutes: "tiempo de entrega (minutos)",
   policies: "políticas",
   tone: "tono",
 };
@@ -100,9 +116,51 @@ export function parseStoredProfile(raw: string | null | undefined, storeId: stri
   return { ...EMPTY_PROFILE };
 }
 
+/** El giro como lo verá el cliente: el que escribió el comercio, o el de la lista. */
+export function businessName(p: Pick<StoreProfile, "businessType" | "businessLabel">): string {
+  return p.businessLabel?.trim() || BUSINESS_TYPES[p.businessType];
+}
+
+/** 20 → "20 min" · 90 → "1.5 h" · 2880 → "2 días". */
+export function formatLeadTime(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 1440) {
+    const h = Math.round((minutes / 60) * 10) / 10;
+    return `${h} ${h === 1 ? "hora" : "horas"}`;
+  }
+  const d = Math.round((minutes / 1440) * 10) / 10;
+  return `${d} ${d === 1 ? "día" : "días"}`;
+}
+
+/**
+ * "20" o "20 min" → 20 · "2 horas", "2h" → 120 · "3 días", "3d" → 4320 · "1 semana" → 10080.
+ * Sin unidad se toman minutos (como antes). undefined si no se entiende o pasa de 60 días.
+ */
+export function parseLeadTime(text: string): number | undefined {
+  const m = text
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .match(/^(\d+(?:[.,]\d+)?)\s*(m|min|mins|minuto|minutos|h|hr|hrs|hora|horas|d|dia|dias|semana|semanas)?\.?$/);
+  if (!m) return undefined;
+  const value = Number(m[1].replace(",", "."));
+  const unit = m[2] ?? "min";
+  const factor = unit.startsWith("h") ? 60 : unit.startsWith("d") ? 1440 : unit.startsWith("semana") ? 10080 : 1;
+  const minutes = Math.round(value * factor);
+  return Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_LEAD_MINUTES ? minutes : undefined;
+}
+
 /** Cómo recibe el cliente su pedido, en una frase (para avisos y para el agente). */
 export function fulfillmentLine(p: StoreProfile): string {
-  const ready = p.prepMinutes ? ` Estará listo en unos ${p.prepMinutes} min.` : "";
+  const time = p.prepMinutes ? formatLeadTime(p.prepMinutes) : "";
+  const ready = time ? ` Estará listo en unos ${time}.` : "";
+  if (p.fulfillment === "online") {
+    return `La tienda te contactará por este chat para entregarte tu pedido${time ? ` (tiempo de entrega: unos ${time})` : ""}.`;
+  }
+  if (p.fulfillment === "arrange") {
+    return `La tienda te contactará por este chat para acordar la entrega${time ? ` (tiempo estimado: unos ${time})` : ""}.`;
+  }
   if (p.fulfillment === "pickup") {
     return p.address
       ? `Recógelo en ${p.address}.${ready}`
@@ -117,13 +175,17 @@ export function fulfillmentLine(p: StoreProfile): string {
 /** Bloque del perfil para las instrucciones del agente. Solo incluye lo que la tienda llenó. */
 export function profileForPrompt(p: StoreProfile): string {
   const lines = [
-    `Giro: ${BUSINESS_TYPES[p.businessType]}`,
+    `Giro: ${businessName(p)}`,
     p.description && `Descripción: ${p.description}`,
     p.hours ? `Horario: ${p.hours}` : "Horario: no registrado",
     `Cómo recibe el cliente su pedido: ${FULFILLMENT[p.fulfillment]}`,
-    p.address && `Dirección para recoger: ${p.address}`,
-    p.fulfillment !== "pickup" && p.deliveryArea && `Zona de entrega: ${p.deliveryArea}`,
-    p.prepMinutes ? `Tiempo de preparación: unos ${p.prepMinutes} min` : "Tiempo de preparación: no registrado",
+    needsAddress(p.fulfillment) && p.address && `Dirección para recoger: ${p.address}`,
+    !needsAddress(p.fulfillment) &&
+      "No hay una dirección para recoger: no inventes una. Después del pago, la tienda le escribe al cliente por este chat.",
+    needsDeliveryArea(p.fulfillment) && p.deliveryArea && `Zona de entrega: ${p.deliveryArea}`,
+    p.prepMinutes
+      ? `${needsAddress(p.fulfillment) ? "Tiempo de preparación" : "Tiempo de entrega"}: unos ${formatLeadTime(p.prepMinutes)}`
+      : "Tiempo de entrega: no registrado",
     p.policies && `Políticas: ${p.policies}`,
     p.tone && `Tono al hablar: ${p.tone}`,
   ].filter(Boolean);

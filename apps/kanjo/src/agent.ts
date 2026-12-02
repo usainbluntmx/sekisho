@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { TOOLS, executeTool } from "./tools.js";
 import { getHistory, saveExchange } from "./memory.js";
 import { orderTtlMinutes, type Store } from "./store.js";
-import { BUSINESS_TYPES, profileForPrompt } from "./store-profile.js";
+import { businessName, profileForPrompt } from "./store-profile.js";
 
 const client = new Anthropic(); // lee ANTHROPIC_API_KEY del entorno
 const MODEL = process.env.ANTHROPIC_MODEL ?? "claude-haiku-5-5";
@@ -18,7 +18,7 @@ El cliente te está hablando por voz y tu respuesta se convertirá en audio:
 - Al crear el pedido, incluye igual el id del pedido y el payment_url tal cual: el sistema los muestra en pantalla y no los lee en voz.`;
 
 function buildSystemPrompt(store: Store, customerName: string): string {
-  return `Eres el asistente de ventas por chat de "${store.name}" (${BUSINESS_TYPES[store.profile.businessType]}). Atiendes a ${customerName || "un cliente"}.
+  return `Eres el asistente de ventas por chat de "${store.name}" (${businessName(store.profile)}). Atiendes a ${customerName || "un cliente"}.
 
 Tu objetivo: ayudar al cliente a elegir productos y cerrar su pedido de forma amable y rápida.
 

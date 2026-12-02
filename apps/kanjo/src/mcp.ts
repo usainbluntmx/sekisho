@@ -39,7 +39,7 @@ const lineForAgent = (l: OrderItem) => ({
   line_total_usdc: formatUsdc(lineTotal(l)),
 });
 import { blockReason, claimForSettlement, quoteFor, recordSettledOrder } from "./order-payment.js";
-import { BUSINESS_TYPES, FULFILLMENT, fulfillmentLine, type StoreProfile } from "./store-profile.js";
+import { FULFILLMENT, businessName, fulfillmentLine, needsAddress, needsDeliveryArea, type StoreProfile } from "./store-profile.js";
 import type { UsdcQuoteDetails } from "./payments/usdc-sekisho.js";
 
 export const MCP_PATH = "/mcp";
@@ -86,12 +86,12 @@ const fail = (message: string) => ({ ...text(message), isError: true });
 
 /** Lo que un agente necesita saber de la tienda para no inventar (vacío = no registrado). */
 const storeInfo = (p: StoreProfile) => ({
-  type: BUSINESS_TYPES[p.businessType],
+  type: merchantText(businessName(p), 60) ?? "negocio",
   description: merchantText(p.description, 400),
   hours: merchantText(p.hours, 200) ?? "not provided",
   fulfillment: FULFILLMENT[p.fulfillment],
-  pickup_address: p.fulfillment !== "delivery" ? merchantText(p.address, 200) ?? "not provided" : undefined,
-  delivery_area: p.fulfillment !== "pickup" ? merchantText(p.deliveryArea, 200) ?? "not provided" : undefined,
+  pickup_address: needsAddress(p.fulfillment) ? merchantText(p.address, 200) ?? "not provided" : undefined,
+  delivery_area: needsDeliveryArea(p.fulfillment) ? merchantText(p.deliveryArea, 200) ?? "not provided" : undefined,
   prep_minutes: p.prepMinutes,
   policies: merchantText(p.policies, 600),
 });
@@ -180,7 +180,7 @@ export async function createKanjoMcp(options: McpOptions) {
         stores: listPublishedStores().map((s) => ({
           id: s.id,
           name: merchantText(s.name, 80),
-          type: BUSINESS_TYPES[s.profile.businessType],
+          type: merchantText(businessName(s.profile), 60) ?? "negocio",
           description: merchantText(s.profile.description, 400),
         })),
       })

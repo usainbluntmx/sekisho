@@ -25,7 +25,19 @@ import {
   walletProblem,
   type Store,
 } from "./store.js";
-import { BUSINESS_TYPES, fulfillmentLine, validateProfile, type BusinessType, type StoreProfile } from "./store-profile.js";
+import {
+  BUSINESS_TYPES,
+  FULFILLMENT,
+  businessName,
+  formatLeadTime,
+  fulfillmentLine,
+  needsAddress,
+  needsDeliveryArea,
+  parseLeadTime,
+  validateProfile,
+  type BusinessType,
+  type StoreProfile,
+} from "./store-profile.js";
 import { TEMPLATES } from "./templates.js";
 import { linesFromTemplate, parseCatalogLines } from "./catalog-lines.js";
 import { applyCatalog, savePreview } from "./catalog-import.js";
@@ -75,6 +87,8 @@ type Step =
 interface Draft {
   name?: string;
   businessType?: BusinessType;
+  /** El giro con sus palabras, si no eligió uno de la lista. */
+  businessLabel?: string;
   fulfillment?: StoreProfile["fulfillment"];
   address?: string;
   deliveryArea?: string;
@@ -87,7 +101,9 @@ interface Draft {
   catalog?: CatalogItem[];
 }
 
-const TYPE_ORDER: BusinessType[] = ["cafeteria", "abarrotes", "tlapaleria", "carniceria", "otro"];
+/** Sugerencias de giro (el comercio también puede escribir el suyo). */
+const TYPE_ORDER: BusinessType[] = ["cafeteria", "abarrotes", "tlapaleria", "carniceria", "servicios"];
+const FULFILLMENT_ORDER: StoreProfile["fulfillment"][] = ["pickup", "delivery", "both", "online", "arrange"];
 const SKIP = /^(saltar|omitir|no|-)$/i;
 const YES = /^(s[ií]|si|ok|listo|va|dale|confirmo|correcto)\.?$/i;
 
@@ -231,9 +247,20 @@ function prompt(step: Step, draft: Draft, owner?: string): string {
     case "name":
       return "¿Cómo se llama tu negocio? (así lo verán tus clientes)";
     case "type":
-      return `¿Qué tipo de negocio es? Responde con el número:\n${TYPE_ORDER.map((t, i) => `${i + 1}. ${t === "otro" ? "otro giro" : BUSINESS_TYPES[t]}`).join("\n")}`;
+      return (
+        `¿A qué se dedica tu negocio? Elige un número o escríbelo con tus palabras (por ejemplo: diseño web, papelería, clases de inglés):\n` +
+        TYPE_ORDER.map((t, i) => `${i + 1}. ${BUSINESS_TYPES[t]}`).join("\n") +
+        (draft.businessType ? `\n\nO escribe *igual* para dejar «${businessName({ businessType: draft.businessType, businessLabel: draft.businessLabel ?? "" })}».` : "")
+      );
     case "fulfillment":
-      return "¿Cómo reciben tus clientes su pedido?\n1. Pasan a recogerlo\n2. Se los llevas a domicilio\n3. Las dos";
+      return (
+        "¿Cómo reciben tus clientes lo que compran?\n" +
+        "1. Pasan a recogerlo a tu local\n" +
+        "2. Se los llevas a domicilio\n" +
+        "3. Las dos\n" +
+        "4. En línea o digital (servicios, archivos, cursos: se entrega por chat, correo o link)\n" +
+        "5. Lo acuerdas con cada cliente después del pago"
+      );
     case "address":
       return "¿Cuál es la dirección donde recogen? (calle, número y colonia)";
     case "deliveryArea":
@@ -241,13 +268,20 @@ function prompt(step: Step, draft: Draft, owner?: string): string {
     case "hours":
       return 'Tu horario, como se lo dirías a un cliente (por ejemplo "Lunes a sábado, 9:00 a 19:00"). Si no quieres ponerlo, escribe *saltar*.';
     case "prep":
-      return "¿En cuántos minutos queda listo un pedido normalmente? (solo el número, o *saltar*)";
+      return needsAddress(draft.fulfillment ?? "pickup") || draft.fulfillment === "delivery"
+        ? "¿En cuánto tiempo queda listo un pedido normalmente? Por ejemplo *20 min*, *2 horas* o *3 días* (o *saltar*)."
+        : "¿En cuánto tiempo entregas normalmente? Por ejemplo *2 horas*, *3 días* o *1 semana* (o *saltar*).";
     case "wallet":
     case "walletConfirm": // sesiones de antes de la firma: se les manda el link
       return owner ? walletPrompt(owner, draft) : "Escribe /wallet para recibir el link y firmar con tu wallet.";
     case "catalog": {
       const template = draft.businessType ? TEMPLATES[draft.businessType] : undefined;
-      const example = template ? linesFromTemplate(template.catalog.items.slice(0, 4)) : "Producto de ejemplo, 50\nOtro producto, 120, kg, 5";
+      const services = draft.businessType === "servicios" || draft.fulfillment === "online" || draft.fulfillment === "arrange";
+      const example = template
+        ? linesFromTemplate(template.catalog.items.slice(0, 4))
+        : services
+          ? "Página web básica, 4500\nHora de asesoría, 600\nLogotipo, 1500"
+          : "Producto de ejemplo, 50\nOtro producto, 120, kg, 5";
       return (
         "Ahora tus productos. Mándamelos en un solo mensaje, *uno por renglón*:\n\n" +
         "Nombre, precio en pesos, kg (si es por kilo), existencias\n\n" +
@@ -291,7 +325,7 @@ async function panel(store: Store): Promise<string> {
     "",
     "/probar — habla con tu tienda como cliente",
     "/productos — cambiar tus productos",
-    "/perfil — cambiar entrega, dirección y horario",
+    "/perfil — cambiar giro, entrega, dirección y horario",
     "/wallet — firmar tu wallet o cambiarla por otra",
     "/ventas — lo que llevas vendido",
     "/reembolso — devolverle su dinero a un cliente"
@@ -307,12 +341,15 @@ function summaryForAdmin(store: Store): string {
   const p = store.profile;
   return [
     `🆕 *Tienda para revisar:* ${store.name} (${store.id})`,
-    `Giro: ${BUSINESS_TYPES[p.businessType]}`,
+    `Giro: ${businessName(p)}`,
+    `Entrega: ${FULFILLMENT[p.fulfillment]}`,
     `Dueño: ${store.owner}`,
     `Wallet: ${store.merchant_address} ${walletVerifiedAt(store.id) ? "(✅ firmada)" : "(⚠️ sin firma)"}`,
     `Términos: ${termsAccepted(store.id) ? `✅ aceptados (${termsAccepted(store.id)})` : "⚠️ sin aceptar"}`,
-    `Dirección: ${p.address || "—"} · Zona: ${p.deliveryArea || "—"}`,
-    `Horario: ${p.hours || "—"} · Tiempo: ${p.prepMinutes ? `${p.prepMinutes} min` : "—"}`,
+    needsAddress(p.fulfillment) || needsDeliveryArea(p.fulfillment)
+      ? `Dirección: ${p.address || "—"} · Zona: ${p.deliveryArea || "—"}`
+      : "Dirección: sin local físico",
+    `Horario: ${p.hours || "—"} · Tiempo: ${p.prepMinutes ? formatLeadTime(p.prepMinutes) : "—"}`,
     `Productos (${products.length}):`,
     ...products.slice(0, 30).map((x) => `• ${x.name} — ${priceLabel(x.price_atomic, x.unit)}`),
     products.length > 30 ? `… y ${products.length - 30} más` : "",
@@ -343,6 +380,7 @@ export function slugFor(name: string): string {
 function profileFrom(draft: Draft): unknown {
   return {
     businessType: draft.businessType ?? "otro",
+    businessLabel: draft.businessLabel ?? "",
     address: draft.address ?? "",
     hours: draft.hours ?? "",
     fulfillment: draft.fulfillment ?? "pickup",
@@ -359,7 +397,10 @@ function profileFrom(draft: Draft): unknown {
 
 /** Siguiente paso del perfil según la forma de entrega. */
 function afterFulfillment(draft: Draft): Step {
-  return draft.fulfillment === "delivery" ? "deliveryArea" : "address";
+  const f = draft.fulfillment ?? "pickup";
+  if (needsAddress(f)) return "address";
+  if (needsDeliveryArea(f)) return "deliveryArea";
+  return "hours"; // en línea o a coordinar: sin dirección ni zona
 }
 
 /** Al editar algo de una tienda en revisión, vuelve a borrador (lo revisado ya no es lo que hay). */
@@ -537,9 +578,11 @@ export async function handleMerchant(from: string, text: string): Promise<string
       case "/productos":
         save(from, "catalog", { businessType: store.profile.businessType });
         return [prompt("catalog", { businessType: store.profile.businessType })];
-      case "/perfil":
-        save(from, "fulfillment", { businessType: store.profile.businessType });
-        return [prompt("fulfillment", {})];
+      case "/perfil": {
+        const current = { businessType: store.profile.businessType, businessLabel: store.profile.businessLabel };
+        save(from, "type", current);
+        return [prompt("type", current)];
+      }
       case "/ventas":
         return [await salesReport(store)];
       case "/wallet": {
@@ -590,16 +633,26 @@ export async function handleMerchant(from: string, text: string): Promise<string
     }
 
     case "type": {
-      const index = Number(message) - 1;
-      const type = TYPE_ORDER[index] ?? TYPE_ORDER.find((t) => normalizeName(BUSINESS_TYPES[t]) === normalizeName(message));
-      if (!type) return ["Responde con un número del 1 al 5.", prompt("type", draft)];
-      save(from, "fulfillment", { ...draft, businessType: type });
-      return [prompt("fulfillment", draft)];
+      if (draft.businessType && /^igual\.?$/i.test(message)) {
+        save(from, "fulfillment", draft);
+        return [prompt("fulfillment", draft)];
+      }
+      const index = /^\d+$/.test(message) ? Number(message) - 1 : -1;
+      const listed = TYPE_ORDER[index] ?? TYPE_ORDER.find((t) => normalizeName(BUSINESS_TYPES[t]) === normalizeName(message));
+      if (listed) {
+        save(from, "fulfillment", { ...draft, businessType: listed, businessLabel: "" });
+        return [prompt("fulfillment", draft)];
+      }
+      if (/^\d+$/.test(message)) return [`Elige un número del 1 al ${TYPE_ORDER.length} o escribe tu giro con tus palabras.`, prompt("type", draft)];
+      const label = message.replace(/\s+/g, " ").trim();
+      if (label.length < 3 || label.length > 60 || label.startsWith("/")) return ["Tu giro va de 3 a 60 caracteres (por ejemplo: diseño web).", prompt("type", draft)];
+      save(from, "fulfillment", { ...draft, businessType: "otro", businessLabel: label });
+      return [`Listo: *${label}*.`, prompt("fulfillment", draft)];
     }
 
     case "fulfillment": {
-      const fulfillment = ({ "1": "pickup", "2": "delivery", "3": "both" } as const)[message as "1" | "2" | "3"];
-      if (!fulfillment) return ["Responde 1, 2 o 3.", prompt("fulfillment", draft)];
+      const fulfillment = /^[1-5]$/.test(message) ? FULFILLMENT_ORDER[Number(message) - 1] : undefined;
+      if (!fulfillment) return ["Responde con un número del 1 al 5.", prompt("fulfillment", draft)];
       const next = { ...draft, fulfillment, address: undefined, deliveryArea: undefined };
       save(from, afterFulfillment(next), next);
       return [prompt(afterFulfillment(next), next)];
@@ -628,8 +681,8 @@ export async function handleMerchant(from: string, text: string): Promise<string
     case "prep": {
       let prepMinutes: number | undefined;
       if (!SKIP.test(message)) {
-        prepMinutes = Number(message.replace(/min(utos)?/i, "").trim());
-        if (!Number.isInteger(prepMinutes) || prepMinutes < 1 || prepMinutes > 1440) return ["Escribe solo los minutos (por ejemplo 20), o *saltar*."];
+        prepMinutes = parseLeadTime(message);
+        if (prepMinutes === undefined) return ["No entendí el tiempo. Escríbelo así: *20 min*, *2 horas* o *3 días* (hasta 60 días), o *saltar*."];
       }
       const next = { ...draft, prepMinutes };
       const check = validateProfile(profileFrom(next));

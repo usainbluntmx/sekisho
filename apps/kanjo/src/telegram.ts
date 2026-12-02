@@ -146,6 +146,7 @@ export const CUSTOMER_COMMANDS = [
   { command: "reiniciar", description: "Borrar la conversación y empezar de nuevo" },
   { command: "olvidarme", description: "Borrar tu conversación y tu nombre" },
   { command: "feedback", description: "Mandarnos un comentario o una idea" },
+  { command: "responder", description: "Responderle a una tienda: /responder <pedido> <texto>" },
 ];
 export const ADMIN_COMMANDS = [
   ...CUSTOMER_COMMANDS,

@@ -85,8 +85,8 @@ check("Las dos → pide la dirección", /dirección/.test((await say(PEPE, "3"))
 check("Dirección → pide la zona de entrega", /zona/.test((await say(PEPE, "Av. Juárez 123, Centro"))!));
 check("Zona → pide el horario", /horario/i.test((await say(PEPE, "Centro y Roma"))!));
 check("Un comando a mitad del alta no se toma como respuesta", /no aplica en este paso/.test((await say(PEPE, "/probar"))!));
-check("Horario → pide el tiempo de preparación", /minutos/.test((await say(PEPE, "Lunes a sábado, 7:00 a 15:00"))!));
-check("Tiempo con letras → lo vuelve a pedir", /solo los minutos/.test((await say(PEPE, "veinte"))!));
+check("Horario → pide el tiempo, con ejemplos en minutos, horas o días", /20 min\*, \*2 horas\* o \*3 días/.test((await say(PEPE, "Lunes a sábado, 7:00 a 15:00"))!));
+check("Tiempo que no se entiende → lo vuelve a pedir con ejemplos", /No entendí el tiempo/.test((await say(PEPE, "veinte"))!));
 console.log("─── Wallet con firma (ARCH-010) ───");
 const walletReply = (await say(PEPE, "20"))!;
 const firstToken = tokenIn(walletReply);
@@ -176,7 +176,7 @@ for (const answer of ["Abarrotes Lupita", "2", "1", "Calle 5 número 10", "salta
 await sign(privateKeyToAccount(generatePrivateKey()), tokenIn(await say(tryOwner, "saltar")));
 for (const answer of ["Leche 1 L, 28, 10", "sí"]) await say(tryOwner, answer);
 const lupita = store.getStoreByOwner(tryOwner)!;
-check("La lista de giros dice «otro giro», no «negocio»", /5\. otro giro/.test((await say("tg-8", "/vender")) + ((await say("tg-8", "Tienda X")) ?? "")));
+check("La lista de giros invita a escribir el giro con sus palabras", /escríbelo con tus palabras[\s\S]*5\. servicios/.test((await say("tg-8", "/vender")) + ((await say("tg-8", "Tienda X")) ?? "")));
 await say("tg-8", "/cancelar");
 store.createOrder(lupita.id, tryOwner, [{ productId: store.listProducts(lupita.id)[0].id, quantity: 1 }]);
 await say(tryOwner, "/vender");
@@ -397,6 +397,75 @@ process.env.ONBOARDING_MAX_DRAFTS = "0";
 check("Con el tope de borradores lleno → no se aceptan altas nuevas", /no estamos recibiendo/.test((await say("tg-5", "/vender"))!));
 process.env.MERCHANT_ONBOARDING = "off";
 check("Con MERCHANT_ONBOARDING=off, /vender va al agente", (await say("tg-6", "/vender")) === null);
+
+console.log("─── Negocio en línea con giro libre (paso 59) ───");
+{
+  const WEB = "tg-60";
+  store.upsertCustomer(WEB, "Estudio Web");
+  // Las pruebas anteriores apagan el alta y ponen el límite en 0: aquí se vuelve a abrir
+  const prevMax = process.env.ONBOARDING_MAX_DRAFTS;
+  process.env.MERCHANT_ONBOARDING = "on";
+  delete process.env.ONBOARDING_MAX_DRAFTS;
+  await say(WEB, "/vender");
+  await say(WEB, "Estudio Web Richi");
+  const typed = (await say(WEB, "Diseño web"))!;
+  check("Giro escrito con sus palabras → lo confirma y pregunta la entrega con 5 opciones", /Listo: \*Diseño web\*/.test(typed) && /4\. En línea o digital/.test(typed) && /5\. Lo acuerdas/.test(typed));
+  check("Entrega 6 → lo vuelve a pedir", /número del 1 al 5/.test((await say(WEB, "6"))!));
+  check("En línea (4) → se salta la dirección y pide el horario", /horario/i.test((await say(WEB, "4"))!));
+  check("…y pide el tiempo de entrega (no de preparación)", /En cuánto tiempo entregas/.test((await say(WEB, "saltar"))!));
+  const walletAsk = (await say(WEB, "3 días"))!;
+  await sign(privateKeyToAccount(generatePrivateKey()), tokenIn(walletAsk));
+  check("Los ejemplos de productos son de servicios", /Página web básica, 4500/.test(outbox("wallet-ok:")?.body ?? ""));
+  await say(WEB, "Landing page, 4500");
+  await say(WEB, "sí");
+  const web59 = store.getStoreByOwner(WEB)!;
+  check("Perfil guardado: giro libre, en línea, sin dirección y 3 días",
+    web59.profile.businessLabel === "Diseño web" && web59.profile.businessType === "otro" && web59.profile.fulfillment === "online" && web59.profile.address === "" && web59.profile.prepMinutes === 4320);
+  const panel59 = (await say(WEB, "/vender"))!;
+  check("El panel dice lo que leerá el cliente al pagar", /La tienda te contactará por este chat para entregarte tu pedido \(tiempo de entrega: unos 3 días\)/.test(panel59) && /\/perfil — cambiar giro, entrega/.test(panel59));
+  await say(WEB, "/enviar acepto");
+  const review = db.prepare("SELECT body FROM outbox WHERE recipient = ? AND body LIKE '%Tienda para revisar%' ORDER BY id DESC").get(ADMIN) as { body: string };
+  check("La revisión del admin muestra el giro, la entrega en línea y 'sin local físico'", /Giro: Diseño web/.test(review.body) && /Entrega: en línea o digital/.test(review.body) && /sin local físico/.test(review.body));
+
+  await say(WEB, "/vender");
+  const perfilReply = (await say(WEB, "/perfil"))!;
+  check("/perfil empieza por el giro y ofrece dejarlo igual", /igual\* para dejar «Diseño web»/.test(perfilReply));
+  await say(WEB, "igual");
+  await say(WEB, "5");
+  await say(WEB, "saltar");
+  check("Cambiar a 'a coordinar' guarda el perfil sin perder el giro", /Perfil actualizado/.test((await say(WEB, "1 semana"))!) &&
+    store.getStore(web59.id)!.profile.fulfillment === "arrange" && store.getStore(web59.id)!.profile.businessLabel === "Diseño web" && store.getStore(web59.id)!.profile.prepMinutes === 10080);
+
+  console.log("─── Mensajes entre la tienda y su cliente ───");
+  const { enqueueOrderPaid } = await import("../notify.js");
+  const relay = await import("../relay.js");
+  const product59 = store.listProducts(web59.id)[0];
+  const order59 = store.createOrder(web59.id, CLIENTE, [{ productId: product59.id, quantity: 1 }]).order;
+  store.markOrderPaid(order59.id, `0xpaid59${order59.id}`);
+  enqueueOrderPaid(order59.id);
+  check("El aviso de pago a la tienda dice cómo escribirle al cliente para entregar", new RegExp(`Escríbele a tu cliente para entregarle:\\*\\n/mensaje ${order59.id}`).test(outbox(`order-paid:${order59.id}:merchant`)?.body ?? ""));
+  check("El cliente lee que la tienda le escribirá y cómo responder", new RegExp(`acordar la entrega[\\s\\S]*/responder ${order59.id}`).test(outbox(`order-paid:${order59.id}:customer`)?.body ?? ""));
+  const lastRelay = () => db.prepare("SELECT recipient, body FROM outbox WHERE dedupe_key LIKE 'relay:%' ORDER BY id DESC").get() as { recipient: string; body: string } | undefined;
+  check("/mensaje sin texto → explica cómo", /Escríbelo así: \/mensaje <pedido>/.test(relay.storeMessage(WEB, `/mensaje ${order59.id}`)));
+  check("La tienda le escribe a su cliente (el pedido en minúsculas también sirve)", /Le mandé tu mensaje/.test(relay.storeMessage(WEB, `/mensaje ${order59.id.toLowerCase()} Te comparto el link de tu página mañana`)) &&
+    lastRelay()?.recipient === CLIENTE && /Estudio Web Richi\* sobre tu pedido[\s\S]*Te comparto el link[\s\S]*\/responder/.test(lastRelay()!.body));
+  check("Alguien que no es de esa tienda no puede escribir", /No encuentro ese pedido en tus tiendas/.test(relay.storeMessage(PEPE, `/mensaje ${order59.id} hola`)));
+  check("El cliente responde y le llega a la tienda", /Le mandé tu mensaje a \*Estudio Web Richi/.test(relay.customerReply(CLIENTE, `/responder ${order59.id} ¡Gracias!`)) &&
+    lastRelay()?.recipient === WEB && /sobre el pedido[\s\S]*¡Gracias![\s\S]*\/mensaje/.test(lastRelay()!.body));
+  check("Otro cliente no puede responder en un pedido ajeno", /No encuentro ese pedido entre los tuyos/.test(relay.customerReply("tg-61", `/responder ${order59.id} hola`)));
+  check("Un mensaje demasiado largo → lo rechaza", /muy largo/.test(relay.storeMessage(WEB, `/mensaje ${order59.id} ${"x".repeat(1001)}`)));
+  store.upsertCustomer("web-59", "Web");
+  const unpaid59 = store.createOrder(web59.id, CLIENTE, [{ productId: product59.id, quantity: 1 }]).order;
+  check("Un pedido sin pagar no abre mensajes (ni para la tienda ni para el cliente)",
+    /todavía no está pagado/.test(relay.storeMessage(WEB, `/mensaje ${unpaid59.id} hola`)) && /todavía no está pagado/.test(relay.customerReply(CLIENTE, `/responder ${unpaid59.id} hola`)));
+  const webOrder59 = store.createOrder(web59.id, "web-59", [{ productId: product59.id, quantity: 1 }]).order;
+  store.markOrderPaid(webOrder59.id, `0xweb59${webOrder59.id}`);
+  check("Cliente de la web: no hay chat para escribirle", /no tengo un chat/.test(relay.storeMessage(WEB, `/mensaje ${webOrder59.id} hola`)));
+  for (let i = 0; i < relay.RELAY_PER_DAY; i++) db.prepare("INSERT INTO order_messages (order_id, sender) VALUES (?, 'store')").run(order59.id);
+  check(`Más de ${relay.RELAY_PER_DAY} mensajes al día por pedido → pide esperar`, /Mañana puedes seguir/.test(relay.storeMessage(WEB, `/mensaje ${order59.id} otro`)));
+  process.env.MERCHANT_ONBOARDING = "off";
+  if (prevMax !== undefined) process.env.ONBOARDING_MAX_DRAFTS = prevMax;
+}
 
 console.log("─── /status para el monitor ───");
 {

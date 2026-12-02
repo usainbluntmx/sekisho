@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createStore, listStores, validateNewStore } from "../store.js";
-import { BUSINESS_TYPES, fulfillmentLine, validateProfile } from "../store-profile.js";
+import { businessName, fulfillmentLine, validateProfile } from "../store-profile.js";
 
 // Alta de una tienda, sin tocar la base a mano y sin poder guardar algo inválido:
 //   npm run store:create -- <id> "<nombre>" <wallet> [perfil.json]           → VISTA PREVIA: valida y muestra cómo quedaría
@@ -40,7 +40,7 @@ console.log(`Tienda nueva:
   id:       ${id}
   nombre:   ${name}
   vendedor: ${merchant}
-  giro:     ${prof ? BUSINESS_TYPES[prof.businessType] : "sin perfil (lo puedes agregar después con npm run store:profile)"}`);
+  giro:     ${prof ? businessName(prof) : "sin perfil (lo puedes agregar después con npm run store:profile)"}`);
 if (prof) console.log(`  al pagar, el cliente lee: "${fulfillmentLine(prof)}"`);
 console.log(`\n⚠️ Revisa la wallet del vendedor letra por letra: las ventas de esta tienda se cobran ahí.`);
 

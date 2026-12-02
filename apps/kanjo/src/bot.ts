@@ -4,6 +4,7 @@ import { clearHistory } from "./memory.js";
 import { runAgent } from "./agent.js";
 import { handleMerchant } from "./onboarding.js";
 import { recordFeedback } from "./feedback.js";
+import { customerReply, storeMessage } from "./relay.js";
 
 
 /** Lo que se le pasa al agente de un solo mensaje (protege el gasto); el alta recibe el texto completo. */
@@ -37,6 +38,10 @@ export async function handleMessage(msg: ChatMessage, reply: Reply): Promise<voi
   // Comentarios (/feedback <texto>): funcionan en cualquier momento, también a mitad del alta de una tienda
   const feedback = msg.text.trim().match(/^\/feedback(?:@\w+)?(?:\s+([\s\S]*))?$/i);
   if (feedback) return reply(msg.from, recordFeedback(msg.from, feedback[1] ?? ""));
+
+  // Mensajes sobre un pedido entre la tienda y su cliente (funcionan en cualquier modo)
+  if (/^\/mensaje(@\w+)?(\s|$)/i.test(msg.text.trim())) return reply(msg.from, storeMessage(msg.from, msg.text));
+  if (/^\/responder(@\w+)?(\s|$)/i.test(msg.text.trim())) return reply(msg.from, customerReply(msg.from, msg.text));
 
   // Alta de comerciantes y comandos del administrador (MERCHANT_ONBOARDING=on): no pasan por el agente
   const merchantReplies = await handleMerchant(msg.from, msg.text);

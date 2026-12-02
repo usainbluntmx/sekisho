@@ -10,7 +10,7 @@ import { isTelegramCustomer } from "./telegram.js";
 const MERCHANT_WA_ID = process.env.MERCHANT_WA_ID ?? "";
 
 /** A quién avisar de los pedidos de una tienda: su contacto (dueño del alta por chat) o MERCHANT_WA_ID. */
-function merchantContact(store: { contact: string | null } | undefined): string {
+export function merchantContact(store: { contact: string | null } | undefined): string {
   return store?.contact || MERCHANT_WA_ID;
 }
 const EXPLORER = NETWORK_CONFIG.explorer;
@@ -46,6 +46,7 @@ export function devChatSender(requested: string | undefined): string {
 }
 
 /** Clientes sin un canal directo de mensajes: a ellos no se les envían avisos. */
+export { customerName };
 export function hasNoDirectChannel(waId: string): boolean {
   return isWebCustomer(waId) || isAgentCustomer(waId) || isDevCustomer(waId);
 }
@@ -88,7 +89,7 @@ export function enqueueOrderPaid(orderId: string): number {
     enqueueNotification(
       `order-paid:${order.id}:customer`,
       order.customer_wa_id,
-      `✅ *¡Pago recibido!*\n\nPedido *${order.id}*\n${lines}\n*Total:* ${total} USDC\n\n${store ? `${fulfillmentLine(store.profile)}\n\n` : ""}Gracias por tu compra en ${store?.name ?? "la tienda"} 🙌${customerWarning}`
+      `✅ *¡Pago recibido!*\n\nPedido *${order.id}*\n${lines}\n*Total:* ${total} USDC\n\n${store ? `${fulfillmentLine(store.profile)}\n\n` : ""}${customerRelayHint(order.id, store?.profile.fulfillment)}Gracias por tu compra en ${store?.name ?? "la tienda"} 🙌${customerWarning}`
     )
   ) {
     queued++;
@@ -108,7 +109,7 @@ export function enqueueOrderPaid(orderId: string): number {
       enqueueNotification(
         `order-paid:${order.id}:merchant`,
         merchant,
-        `🛒 *Nuevo pedido pagado* · ${order.id}${store ? ` · ${store.name}` : ""}\n\n${lines}\n*Total:* ${total} USDC\n*Cliente:* ${customerLabel(order.customer_wa_id)}\n\nComprobante: ${EXPLORER}/tx/${order.payment_tx}${merchantWarning}`
+        `🛒 *Nuevo pedido pagado* · ${order.id}${store ? ` · ${store.name}` : ""}\n\n${lines}\n*Total:* ${total} USDC\n*Cliente:* ${customerLabel(order.customer_wa_id)}\n\nComprobante: ${EXPLORER}/tx/${order.payment_tx}${merchantWarning}${relayHint(order.id, order.customer_wa_id, store?.profile.fulfillment)}`
       )
     ) {
       queued++;
@@ -168,4 +169,18 @@ export function enqueueRefund(orderId: string, tx: string, amountAtomic: number,
     `↩️ *${complete ? "Reembolso" : "Reembolso parcial"}* · pedido *${orderId}*\n\n${store?.name ?? "La tienda"} te devolvió ${formatUsdc(amountAtomic)} USDC a la wallet con la que pagaste.\n\nComprobante: ${EXPLORER}/tx/${tx}`
   );
   return true;
+}
+
+/** Cómo escribirle al cliente desde el aviso de pedido pagado (más directo si hay que coordinar la entrega). */
+function relayHint(orderId: string, customerId: string, fulfillment: string | undefined): string {
+  if (hasNoDirectChannel(customerId)) return "";
+  const coordinate = fulfillment === "online" || fulfillment === "arrange";
+  return coordinate
+    ? `\n\n👉 *Escríbele a tu cliente para entregarle:*\n/mensaje ${orderId} tu mensaje`
+    : `\n\nPara escribirle a tu cliente: /mensaje ${orderId} tu mensaje`;
+}
+
+/** En entregas en línea o a coordinar, el cliente sabe cómo escribirle a la tienda. */
+function customerRelayHint(orderId: string, fulfillment: string | undefined): string {
+  return fulfillment === "online" || fulfillment === "arrange" ? `Para escribirle a la tienda: /responder ${orderId} tu mensaje\n\n` : "";
 }

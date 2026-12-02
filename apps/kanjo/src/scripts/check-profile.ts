@@ -10,7 +10,7 @@ process.env.DB_PATH = TEST_DB;
 
 const { db } = await import("../db.js");
 const store = await import("../store.js");
-const { validateProfile, fulfillmentLine, profileForPrompt, EMPTY_PROFILE } = await import("../store-profile.js");
+const { validateProfile, fulfillmentLine, profileForPrompt, EMPTY_PROFILE, businessName, parseLeadTime, formatLeadTime } = await import("../store-profile.js");
 
 let failures = 0;
 function check(label: string, condition: boolean): void {
@@ -42,7 +42,7 @@ check("Con entrega, falta la zona → error claro", /zona de entrega/.test(probl
 check("Para recoger, falta la dirección → error claro", /dirección/.test(problems({ businessType: "abarrotes", fulfillment: "pickup" })));
 check("Solo entrega a domicilio no exige dirección", validateProfile({ businessType: "abarrotes", fulfillment: "delivery", deliveryArea: "Centro" }).ok);
 check("Un campo mal escrito se rechaza (no se pierde en silencio)", /campos que no existen: horario/.test(problems({ ...carniceria, horario: "x" })));
-check("Tiempo de preparación con decimales → error", /tiempo de preparación/.test(problems({ ...carniceria, prepMinutes: 7.5 })));
+check("Tiempo de entrega con decimales → error", /tiempo de entrega/.test(problems({ ...carniceria, prepMinutes: 7.5 })));
 check("Texto demasiado largo → error con el máximo", /máximo 400/.test(problems({ ...carniceria, description: "x".repeat(401) })));
 
 console.log("─── Guardar sin romper ───");
@@ -61,10 +61,35 @@ const p = (ok as { profile: any }).profile;
 const prompt = profileForPrompt(p);
 check("El agente recibe giro, horario, entrega y tiempo", /carnicería/.test(prompt) && /7:00–15:00/.test(prompt) && /domicilio/.test(prompt) && /20 min/.test(prompt));
 const empty = profileForPrompt(EMPTY_PROFILE);
-check("Sin horario ni tiempo, el agente lee 'no registrado'", /Horario: no registrado/.test(empty) && /preparación: no registrado/.test(empty));
+check("Sin horario ni tiempo, el agente lee 'no registrado'", /Horario: no registrado/.test(empty) && /Tiempo de entrega: no registrado/.test(empty));
 check("Recoger: el cliente lee la dirección y el tiempo", fulfillmentLine({ ...p, fulfillment: "pickup" }) === "Recógelo en Av. Juárez 123. Estará listo en unos 20 min.");
 check("Entrega: el cliente lee la zona", /entrega a domicilio \(Centro y Roma\)/.test(fulfillmentLine({ ...p, fulfillment: "delivery" })));
 check("Sin dirección: no se inventa nada", fulfillmentLine(EMPTY_PROFILE) === "La tienda te confirmará dónde recogerlo.");
+
+console.log("─── Negocios en línea y giro libre (paso 59) ───");
+{
+  const online = validateProfile({ businessType: "otro", businessLabel: "Diseño web", fulfillment: "online", prepMinutes: 4320 });
+  check("En línea: no exige dirección ni zona", online.ok);
+  check("A coordinar: tampoco", validateProfile({ businessType: "servicios", fulfillment: "arrange" }).ok);
+  check("Recoger sigue exigiendo dirección", !validateProfile({ businessType: "otro", fulfillment: "pickup" }).ok);
+  check("Una forma de entrega que no existe → error", /entrega: debe ser uno de/.test(problems({ ...carniceria, fulfillment: "teletransporte" })));
+  check("Giro libre: el cliente ve sus palabras", online.ok && businessName(online.profile) === "Diseño web");
+  check("Sin giro libre: el de la lista", businessName({ businessType: "tlapaleria", businessLabel: "" }) === "tlapalería");
+  check("Giro de más de 60 caracteres → error", /máximo 60/.test(problems({ ...carniceria, businessLabel: "x".repeat(61) })));
+  if (online.ok) {
+    const line = fulfillmentLine(online.profile);
+    check("En línea: el cliente lee que la tienda le escribe y el tiempo en días", line === "La tienda te contactará por este chat para entregarte tu pedido (tiempo de entrega: unos 3 días).");
+    const prompt = profileForPrompt(online.profile);
+    check("El agente sabe que no hay dirección y no la inventa", /no inventes una/.test(prompt) && !/Dirección para recoger/.test(prompt) && /Giro: Diseño web/.test(prompt));
+    check("…y lee 'Tiempo de entrega', no 'preparación'", /Tiempo de entrega: unos 3 días/.test(prompt));
+  }
+  check("A coordinar: el cliente lee que acordarán la entrega", /para acordar la entrega/.test(fulfillmentLine({ ...EMPTY_PROFILE, fulfillment: "arrange" })));
+  check("Tiempos: 20 → 20 min, '2 horas' → 120, '3 días' → 4320, '1 semana' → 10080, '1.5h' → 90",
+    parseLeadTime("20") === 20 && parseLeadTime("2 horas") === 120 && parseLeadTime("3 días") === 4320 && parseLeadTime("1 semana") === 10080 && parseLeadTime("1.5h") === 90);
+  check("Tiempos inválidos: 'mañana', 0, 61 días", parseLeadTime("mañana") === undefined && parseLeadTime("0") === undefined && parseLeadTime("61 dias") === undefined);
+  check("Se muestran legibles", formatLeadTime(20) === "20 min" && formatLeadTime(120) === "2 horas" && formatLeadTime(1440) === "1 día" && formatLeadTime(4320) === "3 días");
+  check("Un perfil viejo (sin businessLabel) se sigue leyendo", validateProfile({ ...carniceria }).ok);
+}
 
 db.close();
 cleanup();

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { getStore, listStores, setStoreProfile } from "../store.js";
-import { BUSINESS_TYPES, fulfillmentLine, validateProfile, type StoreProfile } from "../store-profile.js";
+import { BUSINESS_TYPES, FULFILLMENT, businessName, fulfillmentLine, needsAddress, needsDeliveryArea, validateProfile, type StoreProfile } from "../store-profile.js";
 
 // Perfil de negocio, sin tocar la base a mano y sin poder guardar algo inválido:
 //   npm run store:profile                                   → lista las tiendas
@@ -15,6 +15,7 @@ const [storeId, file] = args.filter((a) => !a.startsWith("--"));
 
 const EXAMPLE: StoreProfile = {
   businessType: "carniceria",
+  businessLabel: "",
   description: "Carnicería de barrio: res, cerdo y pollo frescos.",
   address: "Av. Juárez 123, local 4, Centro",
   hours: "Lunes a sábado, 7:00 a 15:00",
@@ -27,12 +28,12 @@ const EXAMPLE: StoreProfile = {
 
 function missing(p: StoreProfile): string[] {
   const out: string[] = [];
-  if (p.businessType === "otro") out.push("giro (businessType)");
+  if (p.businessType === "otro" && !p.businessLabel) out.push("giro (businessType o businessLabel)");
   if (!p.description) out.push("descripción");
   if (!p.hours) out.push("horario");
-  if (!p.prepMinutes) out.push("tiempo de preparación (prepMinutes)");
-  if (p.fulfillment !== "delivery" && !p.address) out.push("dirección para recoger");
-  if (p.fulfillment !== "pickup" && !p.deliveryArea) out.push("zona de entrega");
+  if (!p.prepMinutes) out.push("tiempo de entrega (prepMinutes, en minutos)");
+  if (needsAddress(p.fulfillment) && !p.address) out.push("dirección para recoger");
+  if (needsDeliveryArea(p.fulfillment) && !p.deliveryArea) out.push("zona de entrega");
   return out;
 }
 
@@ -46,12 +47,12 @@ function show(p: StoreProfile): void {
 if (args.includes("--example")) {
   console.log(JSON.stringify(EXAMPLE, null, 2));
   // La ayuda va a stderr: así "> perfil.json" guarda solo el JSON
-  console.error(`\nGiros: ${Object.keys(BUSINESS_TYPES).join(", ")} · entrega: pickup, delivery, both`);
+  console.error(`\nGiros: ${Object.keys(BUSINESS_TYPES).join(", ")} (o tu propio giro en businessLabel) · entrega: ${Object.keys(FULFILLMENT).join(", ")}`);
   process.exit(0);
 }
 
 if (!storeId) {
-  for (const s of listStores()) console.log(`${s.id} · ${s.name} · ${BUSINESS_TYPES[s.profile.businessType]}`);
+  for (const s of listStores()) console.log(`${s.id} · ${s.name} · ${businessName(s.profile)}`);
   process.exit(0);
 }
 
