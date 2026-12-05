@@ -1,4 +1,6 @@
 import "./env.js";
+import { installLogRedaction } from "./log-redact.js";
+installLogRedaction(); // al arrancar: la URL de la RPC propia lleva la llave del proveedor y nunca debe salir en los logs
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -20,10 +22,11 @@ import {
   saveIncoming,
 } from "./inbox.js";
 import { startDistributionScheduler } from "./distributor.js";
-import { NETWORK } from "./network.js";
+import { NETWORK, RPC_URL } from "./network.js";
 import { facilitator, operator, sekisho } from "./payments/usdc-sekisho.js";
 import { checkRpcChain, chainName } from "./rpc-guard.js";
 import { kanjoStatus } from "./status.js";
+import { startRpcHealthCheck } from "./rpc-health.js";
 import { registerMcp, MCP_PATH } from "./mcp.js";
 import { startOutboxWorker } from "./outbox.js";
 import { expireStaleDrafts, skipsChatLimit } from "./onboarding.js";
@@ -318,6 +321,9 @@ function sweepExpiredOrders(): void {
 }
 sweepExpiredOrders();
 setInterval(sweepExpiredOrders, 60_000).unref();
+
+// Salud de la RPC propia: si falla, se sigue con las públicas, pero /status y el monitor lo avisan
+startRpcHealthCheck(RPC_URL);
 console.log(`[pedidos] Los pedidos sin pagar vencen a los ${orderTtlMinutes()} min`);
 
 serve({ fetch: app.fetch, port: PORT });

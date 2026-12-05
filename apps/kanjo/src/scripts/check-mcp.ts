@@ -201,6 +201,68 @@ try {
   check("Tope global de pedidos de agentes sin pagar → rechaza el siguiente", global.isError && /demasiados/i.test(global.raw));
   check("Los dos clientes quedan con ids distintos", new Set(db.prepare("SELECT DISTINCT customer_wa_id AS c FROM orders WHERE customer_wa_id LIKE 'mcp-%'").all().map((r: any) => r.c)).size === 2);
   await other.close();
+
+  console.log("─── Cobro que sí entró aunque la liquidación marcó error (paso 63) ───");
+  {
+    // La RPC propia recibió la transacción pero no contestó; el respaldo la reenvió y la pública dijo "already known"
+    const RESCUED_TX = `0x${"cd".repeat(32)}` as Hex;
+    let onChain: { from: string; nonce: string } | null = null; // lo que "la cadena" ya ejecutó
+    let chainHas = true;
+    const flakyFacilitator = {
+      ...facilitator,
+      settle: async (p: any, r: any) => {
+        const reason = await checkAuth(p, r);
+        if (reason) return { success: false, errorReason: reason, transaction: "", network: r.network };
+        if (chainHas) onChain = { from: p.payload.authorization.from, nonce: p.payload.authorization.nonce };
+        throw new Error("already known");
+      },
+    } as any;
+    const reader = {
+      isUsed: async (from: string, nonce: string) => onChain?.from === from && onChain?.nonce === nonce,
+      findTx: async (from: string, nonce: string) => (onChain?.from === from && onChain?.nonce === nonce ? RESCUED_TX : null),
+    };
+    const afterCalls: string[] = [];
+    const mcp2 = await createKanjoMcp({
+      facilitator: flakyFacilitator,
+      network: "eip155:43113",
+      quote,
+      afterPaid: async (id) => void afterCalls.push(id),
+      rescue: { reader: reader as any, attempts: 2, delayMs: 10, lateChecksMs: [] },
+    });
+    const app2 = new Hono();
+    app2.all("/mcp", (c) => mcp2.handle(c.req.raw, "rescate"));
+    const server2 = serve({ fetch: app2.fetch, port: 0, hostname: "127.0.0.1" });
+    await new Promise((r) => server2.once("listening", r));
+    const url2 = new URL(`http://127.0.0.1:${(server2.address() as { port: number }).port}/mcp`);
+    const buyer = createSekishoMcpClient({ account: privateKeyToAccount(generatePrivateKey()), network: "avalancheFuji", maxPerPayment: "10" });
+    await buyer.connect(new StreamableHTTPClientTransport(url2));
+    const call2 = async (name: string, args: Record<string, unknown>) => {
+      const r = (await buyer.callTool(name, args)) as { content: { text?: string }[]; isError?: boolean; paymentMade?: boolean };
+      const raw = r.content.map((c) => c.text ?? "").join("");
+      let json: any;
+      try { json = JSON.parse(raw); } catch { json = undefined; }
+      return { raw, json, isError: r.isError === true, paid: r.paymentMade === true };
+    };
+    try {
+      const o1 = await call2("place_order", { store_id: "tlapaleria", items: [{ product_id: clavos, quantity: 1 }] });
+      const p1 = await call2("pay_order", { order_id: o1.json.order_id, token: o1.json.token });
+      const row1 = store.getOrder(o1.json.order_id)!.order;
+      check("Error al liquidar pero la autorización ya se usó → el agente recibe 'paid'", p1.paid && p1.json?.status === "paid");
+      check("…el pedido queda pagado con la transacción encontrada en la cadena", row1.status === "paid" && row1.payment_tx === RESCUED_TX);
+      check("…y corren las tareas de después del pago (avisos y reparto)", afterCalls.includes(o1.json.order_id));
+
+      chainHas = false; // ahora el error es real: nada entró en la cadena
+      onChain = null;
+      const o2 = await call2("place_order", { store_id: "tlapaleria", items: [{ product_id: clavos, quantity: 1 }] });
+      const p2 = await call2("pay_order", { order_id: o2.json.order_id, token: o2.json.token });
+      const row2 = store.getOrder(o2.json.order_id)!.order;
+      check("Error real (la autorización no se usó) → error al agente y no se marca pagado", p2.isError && /settlement failed/i.test(p2.raw) && row2.status === "pending_payment" && !row2.payment_tx);
+      check("…y el pedido se puede volver a intentar (el candado se liberó)", (await import("../settlement-guard.js")).isSettling(o2.json.order_id) === false);
+    } finally {
+      await buyer.close();
+      server2.close();
+    }
+  }
 } finally {
   await agent.close();
   server.close();

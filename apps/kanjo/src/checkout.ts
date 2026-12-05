@@ -12,7 +12,8 @@ import { getOrder, getStore } from "./store.js";
 import { facilitator, sekisho } from "./payments/usdc-sekisho.js";
 import { renderCheckoutPage, renderNotFound } from "./web/checkout-page.js";
 import { endSettlement } from "./settlement-guard.js";
-import { blockReason, claimForSettlement, hasValidToken, quoteFor, recordSettledOrder } from "./order-payment.js";
+import { blockReason, claimForSettlement, hasValidToken, quoteFor, recordSettledOrder, rescueFailedSettlement } from "./order-payment.js";
+import { authorizationOf } from "./settle-recovery.js";
 
 const NETWORK = `eip155:${sekisho.config.chain.id}` as const;
 const EXPLORER = sekisho.config.explorer;
@@ -136,9 +137,15 @@ export function registerCheckout(app: Hono): void {
   });
 
   // Diagnóstico: la liquidación lanzó una excepción (gas, RPC, revert…)
-   resourceServer.onSettleFailure(async ({ error }) => {
-     const ctx = paymentContext.getStore();
-     console.error(`[checkout] La liquidación lanzó una excepción (pedido ${ctx?.orderId ?? "?"}):`, error);
+  // …y si el cobro sí ocurrió en la cadena (la RPC respondió mal), se registra igual (paso 63)
+  resourceServer.onSettleFailure(async ({ error, paymentPayload, requirements }) => {
+    const ctx = paymentContext.getStore();
+    console.error(`[checkout] La liquidación lanzó una excepción (pedido ${ctx?.orderId ?? "?"}):`, error);
+    if (!ctx) return;
+    const tx = await rescueFailedSettlement(ctx.orderId, paymentPayload, Number(requirements.amount));
+    if (!tx) return;
+    const payer = authorizationOf(paymentPayload)?.from;
+    return { recovered: true as const, result: { success: true, transaction: tx, network: requirements.network, payer } };
   });
 
   // A) Justo antes de liquidar: revalidar el pedido y tomar el candado

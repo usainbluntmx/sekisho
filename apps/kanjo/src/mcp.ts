@@ -39,7 +39,8 @@ const lineForAgent = (l: OrderItem) => ({
   unit_price_usdc: formatUsdc(l.unit_price_atomic),
   line_total_usdc: formatUsdc(lineTotal(l)),
 });
-import { blockReason, claimForSettlement, quoteFor, recordSettledOrder } from "./order-payment.js";
+import { blockReason, claimForSettlement, quoteFor, recordSettledOrder, rescueFailedSettlement, type RescueOptions } from "./order-payment.js";
+import { authorizationOf } from "./settle-recovery.js";
 import { FULFILLMENT, businessName, fulfillmentLine, needsAddress, needsDeliveryArea, type StoreProfile } from "./store-profile.js";
 import type { UsdcQuoteDetails } from "./payments/usdc-sekisho.js";
 
@@ -78,6 +79,8 @@ export interface McpOptions {
   maxPendingOrders?: number;
   /** Máximo de pedidos sin pagar por cliente (IP). */
   maxPendingPerClient?: number;
+  /** Rescate de liquidaciones con error (lector de la cadena y tiempos); en pruebas se reemplaza. */
+  rescue?: RescueOptions;
 }
 
 const text = (value: unknown) => ({
@@ -116,6 +119,15 @@ export async function createKanjoMcp(options: McpOptions) {
     const refused = claimForSettlement(ctx.orderId, ctx.token);
     if (refused) return { abort: true as const, reason: refused };
     ctx.ownsSettlement = true;
+  });
+
+  // La liquidación reportó error pero el cobro sí entró en la cadena: se registra igual (paso 63)
+  resourceServer.onSettleFailure(async ({ paymentPayload, requirements }) => {
+    const ctx = current.getStore();
+    if (!ctx) return;
+    const tx = await rescueFailedSettlement(ctx.orderId, paymentPayload, Number(requirements.amount), { after: options.afterPaid, ...options.rescue });
+    if (!tx) return;
+    return { recovered: true as const, result: { success: true, transaction: tx, network: requirements.network, payer: authorizationOf(paymentPayload)?.from } };
   });
 
   resourceServer.onAfterSettle(async (context) => {

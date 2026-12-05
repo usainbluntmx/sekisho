@@ -19,6 +19,8 @@ import { isSettling, tryStartSettlement } from "./settlement-guard.js";
 import { safeEqual } from "./security.js";
 import { checkAfterPayment } from "./distributor.js";
 import { formatQuantity } from "./units.js";
+import { enqueueNotification } from "./outbox.js";
+import { authorizationOf, recoverSettlement, usdcAuthorizationReader, type AuthorizationReader } from "./settle-recovery.js";
 
 /** Mensaje para un pedido que venció sin pagarse (mismo texto en web, WhatsApp y MCP). */
 export const EXPIRED_MESSAGE = "Este pedido venció sin pagarse. Pide al asistente que lo arme de nuevo.";
@@ -167,4 +169,70 @@ export function recordSettledOrder(
     console.error(`[pago] Error en tareas posteriores al pago del pedido ${orderId}:`, error)
   );
   return { updated: true };
+}
+
+export interface RescueOptions {
+  reader?: AuthorizationReader;
+  attempts?: number;
+  delayMs?: number;
+  /** Revisiones tardías (por si la transacción se queda en el mempool): 2 y 10 min. */
+  lateChecksMs?: number[];
+  after?: (orderId: string, tx: string) => Promise<void>;
+}
+
+function warnAdmin(orderId: string, from: string): void {
+  console.error(`[pago] CRÍTICO: la autorización de ${from} para el pedido ${orderId} ya se usó en la cadena, pero no encontré su transacción. Revísalo en ${EXPLORER}/address/${from}`);
+  const admin = process.env.KANJO_ADMIN_ID?.trim();
+  if (!admin) return;
+  try {
+    enqueueNotification(
+      `settle-unknown:${orderId}:${from}`,
+      admin,
+      `⚠️ Pedido *${orderId}*: el cobro marcó error, pero la autorización de pago de ${from} ya se usó en la cadena y no encontré la transacción. Revisa la wallet en ${EXPLORER}/address/${from} y, si el pago llegó, márcalo a mano.`
+    );
+    kickOutbox();
+  } catch (error) {
+    console.error("[pago] No se pudo avisar al admin:", error);
+  }
+}
+
+/**
+ * Una liquidación reportó error: revisa en la cadena si el cobro sí ocurrió (ver settle-recovery.ts).
+ * Si ocurrió, registra el pedido como pagado y devuelve la transacción; si no, deja revisiones tardías
+ * por si la transacción todavía entra. Nunca lanza.
+ */
+export async function rescueFailedSettlement(orderId: string, payload: unknown, amountAtomic: number, opts: RescueOptions = {}): Promise<string | null> {
+  const auth = authorizationOf(payload);
+  if (!auth) return null;
+  const reader = opts.reader ?? usdcAuthorizationReader(sekisho.publicClient, sekisho.config.usdc);
+  const record = (tx: string) => recordSettledOrder(orderId, { tx, payer: auth.from, amountAtomic }, opts.after);
+
+  try {
+    const result = await recoverSettlement(reader, auth, { attempts: opts.attempts, delayMs: opts.delayMs });
+    if (result.status === "settled") {
+      console.warn(`[pago] La liquidación del pedido ${orderId} reportó error, pero el cobro sí entró en la cadena (${result.tx}): lo registro.`);
+      record(result.tx);
+      return result.tx;
+    }
+    if (result.status === "used-no-tx") {
+      warnAdmin(orderId, auth.from);
+      return null;
+    }
+  } catch (error) {
+    console.error(`[pago] No pude revisar en la cadena el cobro del pedido ${orderId}:`, error);
+  }
+
+  for (const ms of opts.lateChecksMs ?? [120_000, 600_000]) {
+    setTimeout(() => {
+      recoverSettlement(reader, auth, { attempts: 1 })
+        .then((late) => {
+          if (late.status === "settled") {
+            console.warn(`[pago] El cobro del pedido ${orderId} entró tarde (${late.tx}): lo registro.`);
+            record(late.tx); // si el pedido ya se pagó con otro intento, queda como pago duplicado y se avisa
+          } else if (late.status === "used-no-tx") warnAdmin(orderId, auth.from);
+        })
+        .catch(() => {});
+    }, ms).unref();
+  }
+  return null;
 }

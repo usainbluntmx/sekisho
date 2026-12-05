@@ -36,6 +36,8 @@ export interface KanjoStatusJson {
   paidOrders24h: number;
   /** Desde el paso 61 de Kanjō (instancias viejas no lo mandan). */
   fx?: { date: string | null; inUse: string[]; stale: string[]; missing: string[] };
+  /** Desde el paso 63: salud de la RPC propia de esa instancia (nunca su URL). */
+  rpc?: { custom: boolean; ok: boolean | null; checkedAt: string | null; failingSince: string | null; lastError: string | null };
 }
 
 /** watch.json: qué se vigila. Solo direcciones públicas. */
@@ -71,6 +73,8 @@ export interface Watch {
     kanjoOutboxMaxMinutes: number;
     /** Minutos sin revisión del repartidor de Kanjō antes de alertar (default 60). */
     kanjoDistributorMaxMinutes: number;
+    /** Minutos que puede fallar la RPC propia de Kanjō antes de alertar (default 15). */
+    kanjoRpcMaxMinutes?: number;
   };
 }
 

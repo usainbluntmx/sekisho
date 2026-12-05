@@ -53,6 +53,12 @@ export function evaluate(facts: Facts, rules: Watch["rules"]): Alert[] {
         text: `${where}: hay ${s.outbox.pending} aviso(s) sin enviar; el más viejo lleva ${s.outbox.oldestPendingMinutes} min.`,
       });
     }
+    if (s.rpc?.custom && s.rpc.failingSince && now - Date.parse(s.rpc.failingSince) > (rules.kanjoRpcMaxMinutes ?? 15) * 60_000) {
+      alerts.push({
+        key: `kanjo:${k.network}:rpc`,
+        text: `${where}: la RPC propia no responde desde ${s.rpc.failingSince} (${s.rpc.lastError ?? "sin detalle"}). Los cobros siguen con las RPC públicas de respaldo, pero revisa tu cuenta del proveedor (llave, límite o caída).`,
+      });
+    }
     if (s.fx && (s.fx.stale.length || s.fx.missing.length)) {
       const parts = [
         s.fx.stale.length ? `viejos: ${s.fx.stale.join(", ")} (revisados ${s.fx.date ?? "sin fecha"})` : "",

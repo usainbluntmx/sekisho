@@ -271,6 +271,29 @@ test("Kanjō: tipos de cambio viejos o faltantes alertan; sin el campo fx (insta
   assert.deepEqual(evaluate(f, rules), []);
 });
 
+test("Kanjō: la RPC propia caída más de 15 min alerta; una falla reciente o sin RPC propia no", () => {
+  const f = healthy();
+  const rpc = (failingMinutes: number | null, custom = true) => ({
+    custom,
+    ok: failingMinutes === null ? true : false,
+    checkedAt: f.at.toISOString(),
+    failingSince: failingMinutes === null ? null : new Date(f.at.getTime() - failingMinutes * 60_000).toISOString(),
+    lastError: failingMinutes === null ? null : "HTTP 429",
+  });
+  f.kanjo = [kanjoEntry(kanjoStatus({ rpc: rpc(20) }))];
+  const [alert] = evaluate(f, rules);
+  assert.equal(alert?.key, "kanjo:avalanche:rpc");
+  assert.match(alert!.text, /no responde desde .* \(HTTP 429\)/);
+  assert.match(formatReport(f, []), /RPC propia: ❌ falla desde/);
+  f.kanjo = [kanjoEntry(kanjoStatus({ rpc: rpc(5) }))];
+  assert.deepEqual(evaluate(f, rules), []);
+  f.kanjo = [kanjoEntry(kanjoStatus({ rpc: rpc(null) }))];
+  assert.deepEqual(evaluate(f, rules), []);
+  assert.match(formatReport(f, []), /RPC propia: ✅ responde/);
+  f.kanjo = [kanjoEntry(kanjoStatus({ rpc: { ...rpc(60), custom: false } }))];
+  assert.deepEqual(evaluate(f, rules), []);
+});
+
 test("withKanjo suma el operador y las tiendas de Kanjō sin duplicar direcciones", () => {
   const watch = structuredClone(watchJson) as unknown as Watch;
   const status = kanjoStatus({ stores: [{ id: "tornillo", merchant: STORE_WALLET, lastPaidAt: null }, { id: "dup", merchant: MERCHANT, lastPaidAt: null }] });

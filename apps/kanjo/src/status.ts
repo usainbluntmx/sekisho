@@ -7,6 +7,7 @@
  */
 import { db } from "./db.js";
 import { fxDate, rateFor, staleCurrencies, type Currency } from "./currency.js";
+import { rpcHealth, type RpcHealth } from "./rpc-health.js";
 
 export interface KanjoStatus {
   service: "Kanjō";
@@ -19,6 +20,8 @@ export interface KanjoStatus {
   paidOrders24h: number;
   /** Tipos de cambio: fecha de FX_RATES_DATE, monedas de las tiendas publicadas, cuáles están viejas y cuáles no tienen tipo de cambio. */
   fx: { date: string | null; inUse: string[]; stale: Currency[]; missing: string[] };
+  /** RPC propia: si responde y desde cuándo falla (nunca su URL). */
+  rpc: RpcHealth;
 }
 
 const health: { lastRunAt: string | null; lastError: { at: string; message: string } | null } = { lastRunAt: null, lastError: null };
@@ -72,5 +75,6 @@ export function kanjoStatus(info: { network: string; chainId: number; operator: 
       const inUse = [...new Set(stores.map((s) => s.currency))].sort();
       return { date: fxDate() ? process.env.FX_RATES_DATE!.trim() : null, inUse, stale: staleCurrencies(inUse), missing: inUse.filter((c) => rateFor(c) === undefined) };
     })(),
+    rpc: rpcHealth(),
   };
 }
