@@ -138,6 +138,24 @@ check("Otro cliente no puede entrar a la tienda", !store.setCustomerStore(CLIENT
 await say(PEPE, "/vender");
 check("/probar: el dueño sí entra, como cliente", /como si fueras un cliente/.test((await say(PEPE, "/probar"))!) && store.getCustomerStore(PEPE)?.id === draft.id);
 check("Después de /probar, sus mensajes van al agente", (await say(PEPE, "quiero medio kilo de arrachera")) === null);
+{
+  // Paso 62: el modo cliente se nota y se sale fácil
+  const { handleMessage, TESTING_BANNER } = await import("../bot.js");
+  const got: string[] = [];
+  const collect = async (_to: string, text: string) => void got.push(text);
+  await handleMessage({ from: PEPE, name: "Pepe", type: "text", text: "/start" }, collect);
+  await handleMessage({ from: PEPE, name: "Pepe", type: "text", text: "/reiniciar" }, collect);
+  check("Probando su tienda, el saludo y /reiniciar traen el recordatorio de modo cliente", got.length === 2 && got.every((t) => t.endsWith(TESTING_BANNER)));
+  got.length = 0;
+  await handleMessage({ from: CLIENTE, name: "Ana", type: "text", text: "/start" }, collect);
+  check("Un cliente normal no ve el recordatorio", got.length === 1 && !got[0].includes(TESTING_BANNER));
+  check("/salir en modo cliente → dice dónde está y cómo volver al panel", /Ya estás en el chat normal, viendo \*Carnicería Don Pepe\* como cliente[\s\S]*\/vender/.test((await say(PEPE, "/salir"))!));
+  check("…y no lo saca de su tienda", store.getCustomerStore(PEPE)?.id === draft.id);
+  check("Un comando del menú del dueño desde el modo cliente abre el panel (/ventas)", /Ventas|ventas|vendido/.test((await say(PEPE, "/ventas")) ?? ""));
+  check("…y queda en el panel: lo siguiente que escriba no va al agente", (await say(PEPE, "hola")) !== null);
+  check("Un cliente sin tienda que escribe /agregar o /salir sigue yendo al agente", (await say(CLIENTE, "/agregar")) === null && (await say(CLIENTE, "/salir")) === null);
+  await say(PEPE, "/probar");
+}
 
 console.log("─── Revisión ───");
 await say(PEPE, "/vender");

@@ -27,7 +27,7 @@ import { kanjoStatus } from "./status.js";
 import { registerMcp, MCP_PATH } from "./mcp.js";
 import { startOutboxWorker } from "./outbox.js";
 import { expireStaleDrafts, skipsChatLimit } from "./onboarding.js";
-import { expireOrders, orderTtlMinutes } from "./store.js";
+import { expireOrders, listStores, orderTtlMinutes } from "./store.js";
 import { isSettling } from "./settlement-guard.js";
 import { devChatSender, recoverPaidNotifications } from "./notify.js";
 import { limitBody, rateLimit, safeEqual } from "./security.js";
@@ -39,6 +39,7 @@ import {
   isTelegramCustomer,
   registerTelegramWebhook,
   sendTelegramText,
+  setupTelegramCommands,
   TELEGRAM_PATH,
 } from "./telegram.js";
 
@@ -321,5 +322,12 @@ console.log(`[pedidos] Los pedidos sin pagar vencen a los ${orderTtlMinutes()} m
 
 serve({ fetch: app.fetch, port: PORT });
 console.log(`[kanjo] Servidor en http://localhost:${PORT}`);
-if (TELEGRAM_ON) console.log(`[kanjo] Canal Telegram: ${process.env.PUBLIC_BASE_URL ?? ""}${TELEGRAM_PATH} (configúralo con telegram:setup)`);
+if (TELEGRAM_ON) {
+  console.log(`[kanjo] Canal Telegram: ${process.env.PUBLIC_BASE_URL ?? ""}${TELEGRAM_PATH} (configúralo con telegram:setup)`);
+  // Menús de comandos al arrancar: el general, el del admin y el de cada dueño (sin tener que correr telegram:setup)
+  const owners = listStores().flatMap((s) => (s.owner ? [s.owner] : []));
+  setupTelegramCommands(process.env.KANJO_ADMIN_ID, owners)
+    .then((r) => console.log(`[kanjo] Menús de Telegram: general${r.admin ? ", admin" : ""} y ${r.owners - r.failed} de ${r.owners} dueño(s)`))
+    .catch((error) => console.warn(`[kanjo] No pude registrar los menús de Telegram: ${oneLine(error)}`));
+}
 if (MCP_ON) console.log(`[kanjo] Canal MCP: ${process.env.PUBLIC_BASE_URL ?? ""}${MCP_PATH} (stores, menu, place_order, order_status, pay_order)`);

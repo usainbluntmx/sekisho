@@ -160,13 +160,73 @@ export const ADMIN_COMMANDS = [
   { command: "baja", description: "Dar de baja una tienda publicada: /baja <id> <motivo>" },
 ];
 
-/** Registra el menú: el general para todos y, si hay admin de Telegram, el suyo solo en su chat. */
-export async function setupTelegramCommands(adminId?: string): Promise<{ admin: boolean }> {
+/** Los comandos de su tienda, primero; luego los generales (sin repetir /vender). Telegram los muestra en este orden. */
+export const OWNER_COMMANDS = [
+  { command: "vender", description: "Tu panel de tienda" },
+  { command: "probar", description: "Hablar con tu tienda como si fueras cliente" },
+  { command: "agregar", description: "Sumar productos sin tocar los demás" },
+  { command: "quitar", description: "Quitar un producto: /quitar <nombre>" },
+  { command: "productos", description: "Reemplazar tu catálogo completo" },
+  { command: "perfil", description: "Cambiar giro, moneda, entrega, dirección y horario" },
+  { command: "ventas", description: "Lo que llevas vendido" },
+  { command: "mensaje", description: "Escribirle a un cliente: /mensaje <pedido> <texto>" },
+  { command: "reembolso", description: "Devolverle su dinero a un cliente" },
+  { command: "wallet", description: "Firmar tu wallet o cambiarla por otra" },
+  { command: "enviar", description: "Mandar tu borrador a revisión" },
+  { command: "salir", description: "Salir del panel al chat normal" },
+  ...CUSTOMER_COMMANDS.filter((c) => c.command !== "vender"),
+];
+
+/** El menú que le toca a un chat: admin y dueño a la vez ven los dos (Telegram usa un solo menú por chat). */
+export function commandsFor(role: { admin: boolean; owner: boolean }): { command: string; description: string }[] {
+  if (!role.owner) return role.admin ? ADMIN_COMMANDS : CUSTOMER_COMMANDS;
+  if (!role.admin) return OWNER_COMMANDS;
+  return [...OWNER_COMMANDS, ...ADMIN_COMMANDS.filter((a) => !OWNER_COMMANDS.some((o) => o.command === a.command))];
+}
+
+function chatNumber(id: string | undefined): number {
+  return id?.startsWith(TELEGRAM_PREFIX) ? Number(id.slice(TELEGRAM_PREFIX.length)) : NaN;
+}
+
+/** Pone (o quita) el menú propio de un chat. Sin menú propio, Telegram le muestra el general. */
+async function setChatMenu(chatId: number, role: { admin: boolean; owner: boolean }): Promise<void> {
+  const scope = { type: "chat", chat_id: chatId };
+  if (!role.admin && !role.owner) await call("deleteMyCommands", { scope });
+  else await call("setMyCommands", { commands: commandsFor(role), scope });
+}
+
+/**
+ * Registra los menús: el general para todos, el del admin en su chat y el de cada dueño de tienda
+ * de Telegram en el suyo. Un dueño que falla no detiene a los demás.
+ */
+export async function setupTelegramCommands(adminId?: string, ownerIds: string[] = []): Promise<{ admin: boolean; owners: number; failed: number }> {
   await call("setMyCommands", { commands: CUSTOMER_COMMANDS, scope: { type: "default" } });
-  const adminChat = adminId?.startsWith("tg-") ? Number(adminId.slice(3)) : NaN;
-  if (!Number.isSafeInteger(adminChat)) return { admin: false };
-  await call("setMyCommands", { commands: ADMIN_COMMANDS, scope: { type: "chat", chat_id: adminChat } });
-  return { admin: true };
+  const adminChat = chatNumber(adminId);
+  const admin = Number.isSafeInteger(adminChat);
+  const owners = new Set(ownerIds.map(chatNumber).filter(Number.isSafeInteger));
+  if (admin) await setChatMenu(adminChat, { admin: true, owner: owners.has(adminChat) });
+  let failed = 0;
+  for (const chat of owners) {
+    if (chat === adminChat) continue;
+    await setChatMenu(chat, { admin: false, owner: true }).catch(() => failed++);
+  }
+  return { admin, owners: owners.size, failed };
+}
+
+/**
+ * Al crear o borrar una tienda: el menú del dueño cambia al momento. Solo chats de Telegram y solo
+ * si el bot está configurado; nunca lanza (el menú es comodidad, no debe tumbar el alta).
+ */
+export async function refreshOwnerMenu(ownerId: string, hasStore: boolean, adminId = process.env.KANJO_ADMIN_ID): Promise<boolean> {
+  const chat = chatNumber(ownerId);
+  if (!telegramConfigured() || !Number.isSafeInteger(chat)) return false;
+  try {
+    await setChatMenu(chat, { admin: ownerId === adminId, owner: hasStore });
+    return true;
+  } catch (error) {
+    console.warn(`[telegram] No pude actualizar el menú de ${ownerId}: ${(error as Error).message}`);
+    return false;
+  }
 }
 
 export async function telegramWebhookInfo(): Promise<{ url: string; pending_update_count: number; last_error_message?: string }> {

@@ -48,7 +48,7 @@ import { normalizeName, type CatalogItem } from "./catalog-normalize.js";
 import { formatQuantity, priceLabel } from "./units.js";
 import { approxLocal, availableCurrencies, CURRENCIES, isCurrency, rateFor, type Currency } from "./currency.js";
 import { formatUsdc } from "./money.js";
-import { storeLink, telegramUsername } from "./telegram.js";
+import { refreshOwnerMenu, storeLink, telegramUsername } from "./telegram.js";
 import { recordRefund, refundableOrders, refundInfo } from "./refunds.js";
 import { NETWORK_CONFIG } from "./network.js";
 import {
@@ -160,6 +160,7 @@ export function expireStaleDrafts(days = draftDays()): string[] {
     removed.push(s.id);
     if (s.owner) {
       end(s.owner);
+      void refreshOwnerMenu(s.owner, false);
       enqueueNotification(
         `store-expired:${s.id}`,
         s.owner,
@@ -622,6 +623,12 @@ async function handleAdmin(text: string): Promise<string[] | null> {
  * Atiende el mensaje si es del alta de comerciantes (o del administrador). Devuelve las respuestas,
  * o null si el mensaje es de un cliente normal y debe ir al agente.
  */
+/**
+ * Comandos del panel que también valen desde el modo cliente (por ejemplo tras /probar): el menú «/»
+ * del dueño siempre los muestra, así que tocarlos abre el panel en lugar de llegarle al agente.
+ */
+const PANEL_COMMANDS = new Set(["/probar", "/agregar", "/quitar", "/productos", "/perfil", "/ventas", "/wallet", "/reembolso", "/enviar"]);
+
 export async function handleMerchant(from: string, text: string): Promise<string[] | null> {
   if (!onboardingEnabled()) return null;
   const message = text.trim();
@@ -632,12 +639,21 @@ export async function handleMerchant(from: string, text: string): Promise<string
     if (admin) return admin;
   }
 
-  const session = load(from);
+  let session = load(from);
   const isStart = lower === "/vender" || lower === "/start vender";
-  if (!session && !isStart) return null;
+  const panelCommand = PANEL_COMMANDS.has(lower.split(/\s+/)[0]);
+  if (!session && !isStart && !panelCommand && lower !== "/salir") return null;
   if (!canOnboard(from)) return null;
 
   const store = getStoreByOwner(from);
+
+  // Fuera del panel (modo cliente): un comando de su tienda lo regresa al panel; /salir explica dónde está
+  if (!session && !isStart) {
+    if (!store) return null;
+    if (lower === "/salir") return [`Ya estás en el chat normal, viendo *${store.name}* como cliente. Para volver a tu panel: /vender`];
+    save(from, "panel", {});
+    session = load(from);
+  }
 
   // ── Comandos que valen en cualquier paso
   if (isStart) {
@@ -664,6 +680,7 @@ export async function handleMerchant(from: string, text: string): Promise<string
     if (store?.status === "published") return ["Tu tienda ya está publicada; no se puede borrar desde el chat. Escríbenos si necesitas darla de baja."];
     if (store && !deleteUnpublishedStore(store.id)) return ["No pude borrarla porque ya tiene pedidos pagados. Escríbenos para ayudarte."];
     end(from);
+    if (store) void refreshOwnerMenu(from, false);
     return ["Borré tu borrador. Si quieres empezar de nuevo, escribe /vender."];
   }
 
@@ -679,7 +696,10 @@ export async function handleMerchant(from: string, text: string): Promise<string
         setCustomerStore(from, store.id);
         clearHistory(from);
         end(from);
-        return [`Ahora estás hablando con *${store.name}* como si fueras un cliente 🛒 Pide algo para probar.\n\nPara volver a tu panel: /vender`];
+        return [
+          `Ahora estás hablando con *${store.name}* como si fueras un cliente 🛒 Pide algo para probar.\n\n` +
+            "Mientras pruebas, cada respuesta trae un recordatorio. Para volver a tu panel: /vender (o cualquier comando de tu menú «/»).",
+        ];
       case "/productos":
       case "/agregar": {
         const mode = lower === "/agregar" ? "merge" : "replace";
@@ -889,6 +909,7 @@ export async function handleMerchant(from: string, text: string): Promise<string
         return [`No pude crear la tienda: ${created.problems.join("; ")}. Empecemos de nuevo.`, prompt("name", {})];
       }
       if (draft.walletVerified) setWalletVerified(created.store.id);
+      void refreshOwnerMenu(from, true); // su menú «/» pasa a mostrar los comandos de la tienda
       applyCatalog(savePreview({ storeId: created.store.id, source: "chat", currency: draft.currency ?? "MXN", items }).id, "merge");
       save(from, "panel", {});
       return [

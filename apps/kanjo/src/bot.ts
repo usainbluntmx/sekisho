@@ -10,6 +10,9 @@ import { customerReply, storeMessage } from "./relay.js";
 /** Lo que se le pasa al agente de un solo mensaje (protege el gasto); el alta recibe el texto completo. */
 export const AGENT_MAX_TEXT = 1000;
 
+/** Recordatorio en cada respuesta cuando el dueño está probando su propia tienda como cliente. */
+export const TESTING_BANNER = "🧪 Estás viendo tu tienda como cliente · /vender para volver a tu panel";
+
 export interface ChatMessage {
   from: string;
   name: string;
@@ -66,9 +69,13 @@ export async function handleMessage(msg: ChatMessage, reply: Reply): Promise<voi
     return reply(msg.from, "¡Hola! 🙂 Para empezar, abre el link de la tienda donde quieres comprar (te lo comparte el negocio).\n\n¿Tienes un negocio y quieres vender aquí? Escribe /vender.");
   }
 
+  // El dueño probando su tienda (/probar o su propio link): cada respuesta se lo recuerda
+  const testing = store.owner === msg.from;
+  const withBanner = (text: string) => (testing ? `${text}\n\n${TESTING_BANNER}` : text);
+
   // "/start" sin tienda (abrir el bot directo): saludo con la tienda actual, sin gastar una llamada al agente
   if (msg.text.trim().toLowerCase() === "/start") {
-    return reply(msg.from, `¡Hola! Estás con *${store.name}* 🙂 ¿En qué te ayudo?`);
+    return reply(msg.from, withBanner(`¡Hola! Estás con *${store.name}* 🙂 ¿En qué te ayudo?`));
   }
 
   // Privacidad: el cliente puede pedir que se borre su conversación y su nombre
@@ -87,7 +94,7 @@ export async function handleMessage(msg: ChatMessage, reply: Reply): Promise<voi
   // Comando de soporte: reinicia la conversación
   if (msg.text.trim().toLowerCase() === "/reiniciar") {
     clearHistory(msg.from);
-    return reply(msg.from, "Listo, empezamos de nuevo 🙂 ¿En qué te ayudo?");
+    return reply(msg.from, withBanner("Listo, empezamos de nuevo 🙂 ¿En qué te ayudo?"));
   }
 
   try {
@@ -98,7 +105,13 @@ export async function handleMessage(msg: ChatMessage, reply: Reply): Promise<voi
       text: msg.text.slice(0, AGENT_MAX_TEXT),
       voice: msg.type === "audio",
     });
-    await reply(msg.from, answer, { voice: msg.type === "audio" });
+    if (testing && msg.type === "audio") {
+      // En voz, el recordatorio va aparte y en texto (no se lee en voz alta)
+      await reply(msg.from, answer, { voice: true });
+      await reply(msg.from, TESTING_BANNER);
+    } else {
+      await reply(msg.from, withBanner(answer), { voice: msg.type === "audio" });
+    }
   } catch (error) {
     console.error("[bot] Error del agente:", error);
     await reply(msg.from, "Tuve un problema técnico 😅 ¿Me escribes de nuevo en un momento?");

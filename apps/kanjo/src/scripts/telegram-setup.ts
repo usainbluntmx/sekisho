@@ -1,16 +1,24 @@
-import { listPublishedStores } from "../store.js";
+import { listPublishedStores, listStores } from "../store.js";
 import { setupTelegramCommands, setupTelegramWebhook, storeLink, telegramConfigured, telegramUsername, telegramWebhookInfo } from "../telegram.js";
 
 // Canal de Telegram (usa TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET y PUBLIC_BASE_URL del entorno; nunca los imprime):
 //   npm run telegram:setup              → registra el webhook en Telegram y muestra el link de cada tienda
 //   npm run telegram:setup -- --info    → estado del webhook (pendientes y último error)
 //   npm run telegram:setup -- --links   → solo los links por tienda
-//   npm run telegram:setup -- --commands → solo el menú de comandos (general y el del admin)
+//   npm run telegram:setup -- --commands → solo los menús de comandos (general, admin y cada dueño de tienda)
 
 const args = process.argv.slice(2);
 if (!telegramConfigured()) {
   console.error("✘ Falta TELEGRAM_BOT_TOKEN o no tiene el formato de BotFather (número:clave).");
   process.exit(1);
+}
+
+function ownerIds(): string[] {
+  return listStores().flatMap((s) => (s.owner ? [s.owner] : []));
+}
+
+function menuSummary(r: { admin: boolean; owners: number; failed: number }): string {
+  return `✅ Menús registrados: general${r.admin ? ", admin" : " (sin admin de Telegram)"} y ${r.owners} dueño(s) de tienda${r.failed ? ` · ⚠️ ${r.failed} no se pudieron` : ""}`;
 }
 
 function printLinks(username: string): void {
@@ -26,8 +34,7 @@ try {
     process.exit(0);
   }
   if (args.includes("--commands")) {
-    const { admin } = await setupTelegramCommands(process.env.KANJO_ADMIN_ID);
-    console.log(`✅ Menú de comandos registrado${admin ? " (también el del admin)" : " (sin admin de Telegram: solo el general)"}`);
+    console.log(menuSummary(await setupTelegramCommands(process.env.KANJO_ADMIN_ID, ownerIds())));
     process.exit(0);
   }
   if (args.includes("--links")) {
@@ -42,8 +49,7 @@ try {
 
   const { username, url } = await setupTelegramWebhook(base, secret);
   console.log(`✅ Webhook registrado: ${url}`);
-  const { admin } = await setupTelegramCommands(process.env.KANJO_ADMIN_ID);
-  console.log(`✅ Menú de comandos registrado${admin ? " (también el del admin)" : ""}`);
+  console.log(menuSummary(await setupTelegramCommands(process.env.KANJO_ADMIN_ID, ownerIds())));
   printLinks(username);
 } catch (error) {
   console.error(`✘ ${(error as Error).message}`);
