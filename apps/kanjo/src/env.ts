@@ -2,6 +2,8 @@
  * Validación de variables de entorno. Se importa primero en index.ts:
  * si algo falta, el proceso se detiene con la lista completa de problemas.
  */
+import { fxDate, parseFxRates, rateFor } from "./currency.js";
+
 const env = process.env;
 const problems: string[] = [];
 
@@ -72,8 +74,15 @@ positiveNumber("TELEGRAM_WINDOW_MINUTES");
 if (env.MERCHANT_ONBOARDING && !["on", "off"].includes(env.MERCHANT_ONBOARDING)) problems.push('MERCHANT_ONBOARDING: debe ser "on" u "off"');
 if (env.MERCHANT_ONBOARDING === "on") {
   required("KANJO_ADMIN_ID", (v) => /^(tg-\d+|\d{10,15})$/.test(v), "tu id de Telegram (tg-…) o tu número de WhatsApp");
-  required("FX_MXN_PER_USDC", (v) => Number(v) > 0, "pesos por 1 USDC, por ejemplo 18.5: los comerciantes dan precios en pesos");
+  // MXN es la moneda por defecto de las tiendas: su tipo de cambio no puede faltar
+  if (rateFor("MXN", env) === undefined) problems.push("FX_RATES: falta MXN (por ejemplo MXN:19.67), o define FX_MXN_PER_USDC");
 }
+// Tipos de cambio por moneda (unidades por 1 USDC) y la fecha en que los revisaste
+if (env.FX_RATES) {
+  const { problems: bad } = parseFxRates(env.FX_RATES);
+  if (bad.length) problems.push(`FX_RATES: no entendí ${bad.join("; ")}`);
+}
+if (env.FX_RATES_DATE && !fxDate(env)) problems.push("FX_RATES_DATE: debe ser una fecha AAAA-MM-DD (por ejemplo 2026-12-02)");
 positiveNumber("ONBOARDING_MAX_DRAFTS");
 positiveNumber("ONBOARDING_DRAFT_DAYS");
 

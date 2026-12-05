@@ -3,6 +3,14 @@
  */
 
 import type { Unit } from "./units.js";
+import { isCurrency, rateFor } from "./currency.js";
+
+/** Explica qué tipo de cambio falta (MXN también puede venir de FX_MXN_PER_USDC). */
+export function missingRate(code: string): string {
+  return code === "MXN"
+    ? "falta el tipo de cambio de MXN: ponlo en FX_RATES (MXN:19.67) o en FX_MXN_PER_USDC"
+    : `falta el tipo de cambio de ${code}: ponlo en FX_RATES (por ejemplo ${code}:123.45)`;
+}
 
 export interface CatalogItem {
   name: string;
@@ -33,15 +41,19 @@ export function normalizeName(value: string): string {
     .trim();
 }
 
-/** Precio de la página → unidades atómicas de USDC (6 decimales). Lanza si no es convertible. */
-export function toAtomic(price: number, currency: string, fxMxnPerUsdc = Number(process.env.FX_MXN_PER_USDC)): number {
+/**
+ * Precio en la moneda de la tienda → unidades atómicas de USDC (6 decimales). Lanza si no es convertible.
+ * `fx` (unidades por 1 USDC) reemplaza al de FX_RATES cuando se pasa (pruebas y vistas previas).
+ */
+export function toAtomic(price: number, currency: string, fx?: number): number {
   if (!Number.isFinite(price) || price <= 0) throw new Error(`Precio inválido: ${price}`);
   const code = currency.toUpperCase();
   let usd = price;
   if (code !== "USD" && code !== "USDC") {
-    if (code !== "MXN") throw new Error(`Moneda no soportada: ${code}`);
-    if (!(fxMxnPerUsdc > 0)) throw new Error("FX_MXN_PER_USDC debe estar definido para precios en MXN");
-    usd = price / fxMxnPerUsdc;
+    if (!isCurrency(code)) throw new Error(`Moneda no soportada: ${code}`);
+    const rate = fx !== undefined ? fx : rateFor(code);
+    if (!(rate !== undefined && rate > 0)) throw new Error(missingRate(code));
+    usd = price / rate;
   }
   // Redondeo a centavos: así los subtotales que dice el agente suman exactamente el total cobrado
   const atomic = Math.round(usd * 100) * 10_000;
@@ -74,7 +86,8 @@ export interface NormalizeOptions {
   currency: string;
   sourceUrl: string;
   maxItems: number;
-  fxMxnPerUsdc?: number;
+  /** Unidades de `currency` por 1 USDC; sin él se usa FX_RATES. */
+  fx?: number;
 }
 
 /** "kg", "kilo", "por kg", "/kg" → kg; cualquier otra cosa (o nada) → pieza. */
@@ -108,7 +121,7 @@ export function normalizeItems(raw: RawItem[], options: NormalizeOptions): { ite
       byName.set(key, {
         name,
         description: typeof item.description === "string" ? item.description.trim().slice(0, 400) : "",
-        price_atomic: toAtomic(item.price, options.currency, options.fxMxnPerUsdc),
+        price_atomic: toAtomic(item.price, options.currency, options.fx),
         unit: normalizeUnit(item.unit),
         category: typeof item.category === "string" ? item.category.trim().slice(0, 60) : "",
         image_url: resolveImageUrl(item.image_url, options.sourceUrl),

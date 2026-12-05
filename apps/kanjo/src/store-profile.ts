@@ -4,6 +4,7 @@
  * horarios, entregas ni tiempos: si un dato no está aquí, dice que lo confirma con la tienda.
  */
 import { z } from "zod";
+import { CURRENCIES, CURRENCY_CODES, type Currency } from "./currency.js";
 
 export const BUSINESS_TYPES = {
   cafeteria: "cafetería",
@@ -47,6 +48,8 @@ const baseSchema = z
     prepMinutes: z.number().int("debe ser un número entero").min(1).max(MAX_LEAD_MINUTES).optional(),
     policies: text(600).default(""),
     tone: text(200).default(""),
+    /** Moneda en la que la tienda pone sus precios. Se cobra siempre en USDC; esto es para capturar y mostrar. */
+    currency: z.enum(CURRENCY_CODES as [Currency, ...Currency[]]).default("MXN"),
   })
   .strict();
 
@@ -72,6 +75,7 @@ export const EMPTY_PROFILE: StoreProfile = {
   deliveryArea: "",
   policies: "",
   tone: "",
+  currency: "MXN",
 };
 
 const FIELD_NAMES: Record<string, string> = {
@@ -85,6 +89,7 @@ const FIELD_NAMES: Record<string, string> = {
   prepMinutes: "tiempo de entrega (minutos)",
   policies: "políticas",
   tone: "tono",
+  currency: "moneda",
 };
 
 /** Valida un perfil y devuelve problemas en palabras simples (en español, por campo). */
@@ -188,6 +193,7 @@ export function profileForPrompt(p: StoreProfile): string {
       : "Tiempo de entrega: no registrado",
     p.policies && `Políticas: ${p.policies}`,
     p.tone && `Tono al hablar: ${p.tone}`,
+    p.currency !== "USD" && `Moneda local de la tienda: ${CURRENCIES[p.currency].name} (${p.currency})`,
   ].filter(Boolean);
   return lines.join("\n");
 }

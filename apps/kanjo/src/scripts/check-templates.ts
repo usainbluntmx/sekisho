@@ -53,7 +53,7 @@ check("Kilos con más de 3 decimales en existencias → error", /hasta 3 decimal
 check("Existencias negativas → error", /no puede ser negativo/.test(problems({ items: [{ ...item, stock: -1 }] })));
 check("Nombre repetido → error (aunque cambien acentos o mayúsculas)", /nombre repetido/.test(problems({ items: [{ name: "Café", price: 1 }, { name: "CAFE", price: 2 }] })));
 check("Catálogo vacío → error", /no tiene productos/.test(problems({ items: [] })));
-check("Moneda que no existe → error", /moneda: debe ser uno de MXN, USD, USDC/.test(problems({ currency: "EUR", items: [item] })));
+check("Moneda que no existe → error", /moneda: debe ser uno de MXN, ARS, COP, BRL, VES, PEN, USD, USDC/.test(problems({ currency: "EUR", items: [item] })));
 check("MXN sin tipo de cambio → error que dice qué falta", /FX_MXN_PER_USDC/.test((() => { const r = parseCatalogFile({ items: [item] }, NaN); return r.ok ? "" : r.problems.join(); })()));
 check("En USD no necesita tipo de cambio", parseCatalogFile({ currency: "USD", items: [{ ...item, price: 10 }] }, NaN).ok);
 {

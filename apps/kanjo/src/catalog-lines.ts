@@ -18,11 +18,12 @@ export const MAX_LINES = 100;
 
 /** "$1,200.50" no se acepta (la coma separa campos); "$180", "180 mxn", "180.5" sí. */
 function cleanPrice(raw: string): number | string {
-  const value = raw.replace(/\$|mxn|pesos/gi, "").trim();
+  const value = raw.replace(/\$|mxn|ars|cop|brl|ves|pen|usd|pesos|reales|soles|bol[ií]vares|d[oó]lares|r\$|s\//gi, "").trim();
   return /^\d+(\.\d+)?$/.test(value) ? Number(value) : raw.trim();
 }
 
-export function parseCatalogLines(text: string, fxMxnPerUsdc?: number): CatalogFileResult {
+/** `currency`: la moneda en la que la tienda pone sus precios (MXN por defecto). */
+export function parseCatalogLines(text: string, fx?: number, currency = "MXN"): CatalogFileResult {
   const lines = text
     .split("\n")
     .map((l) => l.trim().replace(/^[-•*]\s*/, ""))
@@ -66,7 +67,7 @@ export function parseCatalogLines(text: string, fxMxnPerUsdc?: number): CatalogF
     if (typeof item.unit_label === "string" && isNotPhysical(item.unit_label)) item.unlimited = true;
     else item.stock = stock;
   }
-  return parseCatalogFile({ currency: "MXN", items }, fxMxnPerUsdc);
+  return parseCatalogFile({ currency, items }, fx);
 }
 
 /** Las líneas de ejemplo de una plantilla, listas para copiar y editar. */

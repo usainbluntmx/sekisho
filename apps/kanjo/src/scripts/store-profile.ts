@@ -24,6 +24,7 @@ const EXAMPLE: StoreProfile = {
   prepMinutes: 20,
   policies: "Cortes al gusto. No hay cambios en producto ya cortado.",
   tone: "amable y directo, de usted",
+  currency: "MXN",
 };
 
 function missing(p: StoreProfile): string[] {

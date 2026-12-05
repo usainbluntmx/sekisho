@@ -6,6 +6,7 @@
  * la salud del repartidor. Nunca ids de Telegram, nombres, pedidos ni llaves.
  */
 import { db } from "./db.js";
+import { fxDate, rateFor, staleCurrencies, type Currency } from "./currency.js";
 
 export interface KanjoStatus {
   service: "Kanjō";
@@ -16,6 +17,8 @@ export interface KanjoStatus {
   outbox: { pending: number; oldestPendingMinutes: number | null; failed24h: number };
   distributor: { lastRunAt: string | null; lastError: { at: string; message: string } | null };
   paidOrders24h: number;
+  /** Tipos de cambio: fecha de FX_RATES_DATE, monedas de las tiendas publicadas, cuáles están viejas y cuáles no tienen tipo de cambio. */
+  fx: { date: string | null; inUse: string[]; stale: Currency[]; missing: string[] };
 }
 
 const health: { lastRunAt: string | null; lastError: { at: string; message: string } | null } = { lastRunAt: null, lastError: null };
@@ -37,10 +40,11 @@ export function kanjoStatus(info: { network: string; chainId: number; operator: 
   const stores = db
     .prepare(
       `SELECT s.id, s.merchant_address AS merchant,
-              (SELECT MAX(o.paid_at) FROM orders o WHERE o.store_id = s.id AND o.status = 'paid') AS lastPaidAt
+              (SELECT MAX(o.paid_at) FROM orders o WHERE o.store_id = s.id AND o.status = 'paid') AS lastPaidAt,
+              COALESCE(json_extract(CASE WHEN json_valid(s.profile) THEN s.profile ELSE '{}' END, '$.currency'), 'MXN') AS currency
        FROM stores s WHERE s.status = 'published' ORDER BY s.id`
     )
-    .all() as { id: string; merchant: string; lastPaidAt: string | null }[];
+    .all() as { id: string; merchant: string; lastPaidAt: string | null; currency: string }[];
   const outbox = db
     .prepare(
       `SELECT
@@ -64,5 +68,9 @@ export function kanjoStatus(info: { network: string; chainId: number; operator: 
     },
     distributor: { lastRunAt: health.lastRunAt, lastError: health.lastError },
     paidOrders24h: Number(paid.n),
+    fx: (() => {
+      const inUse = [...new Set(stores.map((s) => s.currency))].sort();
+      return { date: fxDate() ? process.env.FX_RATES_DATE!.trim() : null, inUse, stale: staleCurrencies(inUse), missing: inUse.filter((c) => rateFor(c) === undefined) };
+    })(),
   };
 }

@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { createOrder, getOrder, isExpired, lineTotal, listProducts, orderTtlMinutes, type Order, type OrderItem } from "./store.js";
+import { createOrder, getOrder, getStore, isExpired, lineTotal, listProducts, orderTtlMinutes, type Order, type OrderItem } from "./store.js";
 import { formatUsdc } from "./money.js";
+import { approxLocal } from "./currency.js";
 import { formatQuantity, fromBase } from "./units.js";
 
 /** Línea de pedido para el agente: cantidad como la dice el cliente, unidad e importe. */
@@ -100,6 +101,7 @@ export function executeTool(name: string, input: unknown, ctx: ToolContext): Too
   try {
     switch (name) {
       case "catalog_list": {
+        const currency = getStore(ctx.storeId)?.profile.currency ?? "MXN";
         const products = listProducts(ctx.storeId).map((p) => ({
           product_id: p.id,
           name: p.name,
@@ -107,6 +109,7 @@ export function executeTool(name: string, input: unknown, ctx: ToolContext): Too
           ...(p.category ? { category: p.category } : {}),
           unit: p.unit,
           price_usdc: formatUsdc(p.price_atomic),
+          ...(approxLocal(p.price_atomic, currency) ? { price_local: approxLocal(p.price_atomic, currency) } : {}),
           ...(p.unit === "kg" ? { price_per: "kg" } : p.unit_label ? { unit_label: p.unit_label, price_per: p.unit_label } : {}),
           available: Boolean(p.unlimited) || p.stock > 0,
           stock: p.unlimited ? "sin límite" : fromBase(p.stock, p.unit),

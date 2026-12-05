@@ -25,6 +25,7 @@ What it watches is in [`watch.json`](watch.json) (public addresses, minimum bala
 | Kanjō: wrong network | An instance's `/status` answers with a network other than the one in `watch.json` (for example the demo and mainnet swapped domains) |
 | Kanjō: notices failing | A notice to a customer or merchant failed in the last 24 h, or one has been waiting more than `kanjoOutboxMaxMinutes` (30) |
 | Kanjō: splitter stopped | The splitter has not checked the vaults for more than `kanjoDistributorMaxMinutes` (60); it normally checks every 15 min |
+| Kanjō: exchange rates | A currency used by a published store has a rate older than 7 days (2 for ARS and VES) or no rate at all in `FX_RATES`. Saved prices do not change; new prices and approximates would use the old rate |
 
 ## Telegram
 

@@ -46,6 +46,7 @@ import { linesFromTemplate, parseCatalogLines } from "./catalog-lines.js";
 import { applyCatalog, savePreview } from "./catalog-import.js";
 import { normalizeName, type CatalogItem } from "./catalog-normalize.js";
 import { formatQuantity, priceLabel } from "./units.js";
+import { approxLocal, availableCurrencies, CURRENCIES, isCurrency, rateFor, type Currency } from "./currency.js";
 import { formatUsdc } from "./money.js";
 import { storeLink, telegramUsername } from "./telegram.js";
 import { recordRefund, refundableOrders, refundInfo } from "./refunds.js";
@@ -76,6 +77,7 @@ db.exec(`
 type Step =
   | "name"
   | "type"
+  | "currency"
   | "fulfillment"
   | "address"
   | "deliveryArea"
@@ -92,6 +94,8 @@ interface Draft {
   businessType?: BusinessType;
   /** El giro con sus palabras, si no eligió uno de la lista. */
   businessLabel?: string;
+  /** Moneda en la que pone sus precios (se cobra en USDC). */
+  currency?: Currency;
   fulfillment?: StoreProfile["fulfillment"];
   address?: string;
   deliveryArea?: string;
@@ -261,6 +265,14 @@ function prompt(step: Step, draft: Draft, owner?: string): string {
             : `\n\nO escribe *igual* para dejar «${businessName({ businessType: draft.businessType, businessLabel: draft.businessLabel ?? "" })}».`
           : "")
       );
+    case "currency": {
+      const options = currencyOptions();
+      return (
+        "¿En qué moneda pones tus precios? Tus clientes pagan en USDC; tú escribes tus precios en tu moneda y yo los convierto.\n" +
+        options.map((c, i) => `${i + 1}. ${CURRENCIES[c].name} (${c})`).join("\n") +
+        (draft.currency ? `\n\nO escribe *igual* para dejar ${CURRENCIES[draft.currency].name} (${draft.currency}).` : "")
+      );
+    }
     case "fulfillment":
       return (
         "¿Cómo reciben tus clientes lo que compran?\n" +
@@ -299,7 +311,7 @@ function prompt(step: Step, draft: Draft, owner?: string): string {
             : "Ahora tus productos. Mándamelos en un solo mensaje, *uno por renglón*:\n\n";
       return (
         intro +
-        "Nombre, precio en pesos, unidad, existencias | descripción\n\n" +
+        `Nombre, precio en ${CURRENCIES[draft.currency ?? "MXN"].name}, unidad, existencias | descripción\n\n` +
         `Por ejemplo:\n${example}\n\n` +
         "• *Unidad* (opcional): kg (por kilo), pieza, servicio, hora, sesión, paquete, día, mes o persona. Sin unidad, va por pieza.\n" +
         "• *Existencias* (opcional): un número, o *sin límite*. Los servicios (hora, sesión…) no se agotan.\n" +
@@ -324,10 +336,17 @@ function minOrderNote(): string {
   return min > 0 ? `\n\nℹ️ El pedido mínimo es de *${formatUsdc(min)} USDC*: lo que cueste menos, tu cliente lo tendrá que juntar con algo más.` : "";
 }
 
-function catalogPreview(items: CatalogItem[], message = "", mode?: Draft["catalogMode"]): string {
-  // El precio en pesos de vuelta (≈) para que se note si algo se leyó mal, por ejemplo "1,200" como 1 peso
-  const fx = Number(process.env.FX_MXN_PER_USDC);
-  const mxn = (atomic: number) => (fx > 0 ? ` (≈${Math.round((atomic / 1_000_000) * fx)} MXN)` : "");
+/** Las monedas que se pueden elegir hoy (con tipo de cambio), en el orden de la lista. */
+function currencyOptions(): Currency[] {
+  return availableCurrencies();
+}
+
+function catalogPreview(items: CatalogItem[], message = "", mode?: Draft["catalogMode"], currency: Currency = "MXN"): string {
+  // El precio en su moneda de vuelta (≈) para que se note si algo se leyó mal, por ejemplo "1,200" como 1 peso
+  const mxn = (atomic: number) => {
+    const local = approxLocal(atomic, currency);
+    return local ? ` (${local})` : "";
+  };
   const min = minOrderAtomic();
   const below = items.filter((i) => min > 0 && i.price_atomic < min);
   const lines = items.map((i) => {
@@ -381,12 +400,20 @@ function catalogChanges(before: Product[], items: CatalogItem[], mode: "replace"
   return { added, priced, removed };
 }
 
+/** "Moneda: pesos colombianos (COP) · 1 USDC ≈ 4,100 COP". */
+function currencyLine(code: Currency): string {
+  if (code === "USD") return "Moneda: dólares (USD) · 1 USDC = 1 USD";
+  const rate = rateFor(code);
+  return `Moneda: ${CURRENCIES[code].name} (${code}) · ${rate ? `1 USDC ≈ ${rate.toLocaleString("en-US")} ${code}` : "⚠️ sin tipo de cambio"}`;
+}
+
 async function panel(store: Store): Promise<string> {
   const products = listProducts(store.id).length;
   const lines = [
     `🏪 *${store.name}* (${store.id})`,
     `Estado: ${STATUS_LABEL[store.status]}`,
     `Productos: ${products}`,
+    currencyLine(store.profile.currency),
     `Wallet: ${shortAddress(store.merchant_address)} ${walletVerifiedAt(store.id) ? "✅ firmada" : "⚠️ sin firmar (fírmala con /wallet)"}`,
     `Al pagar, tu cliente lee: "${fulfillmentLine(store.profile)}"`,
   ];
@@ -397,7 +424,7 @@ async function panel(store: Store): Promise<string> {
     "/agregar — sumar productos sin tocar los demás",
     "/quitar — quitar un producto",
     "/productos — reemplazar tu catálogo completo",
-    "/perfil — cambiar giro, entrega, dirección y horario",
+    "/perfil — cambiar giro, moneda, entrega, dirección y horario",
     "/wallet — firmar tu wallet o cambiarla por otra",
     "/ventas — lo que llevas vendido",
     "/reembolso — devolverle su dinero a un cliente"
@@ -415,6 +442,7 @@ function summaryForAdmin(store: Store): string {
     `🆕 *Tienda para revisar:* ${store.name} (${store.id})`,
     `Giro: ${businessName(p)}`,
     `Entrega: ${FULFILLMENT[p.fulfillment]}`,
+    currencyLine(p.currency),
     `Dueño: ${store.owner}`,
     `Wallet: ${store.merchant_address} ${walletVerifiedAt(store.id) ? "(✅ firmada)" : "(⚠️ sin firma)"}`,
     `Términos: ${termsAccepted(store.id) ? `✅ aceptados (${termsAccepted(store.id)})` : "⚠️ sin aceptar"}`,
@@ -423,7 +451,10 @@ function summaryForAdmin(store: Store): string {
       : "Dirección: sin local físico",
     `Horario: ${p.hours || "—"} · Tiempo: ${p.prepMinutes ? formatLeadTime(p.prepMinutes) : "—"}`,
     `Productos (${products.length}):`,
-    ...products.slice(0, 30).map((x) => `• ${x.name} — ${priceLabel(x.price_atomic, x.unit, x.unit_label)}${x.unlimited ? " · sin límite" : ""}`),
+    ...products.slice(0, 30).map((x) => {
+      const local = approxLocal(x.price_atomic, p.currency);
+      return `• ${x.name} — ${priceLabel(x.price_atomic, x.unit, x.unit_label)}${local ? ` (${local})` : ""}${x.unlimited ? " · sin límite" : ""}`;
+    }),
     products.length > 30 ? `… y ${products.length - 30} más` : "",
     "",
     `/aprobar ${store.id}`,
@@ -453,6 +484,7 @@ function profileFrom(draft: Draft): unknown {
   return {
     businessType: draft.businessType ?? "otro",
     businessLabel: draft.businessLabel ?? "",
+    currency: draft.currency ?? "MXN",
     address: draft.address ?? "",
     hours: draft.hours ?? "",
     fulfillment: draft.fulfillment ?? "pickup",
@@ -651,12 +683,12 @@ export async function handleMerchant(from: string, text: string): Promise<string
       case "/productos":
       case "/agregar": {
         const mode = lower === "/agregar" ? "merge" : "replace";
-        const next: Draft = { businessType: store.profile.businessType, fulfillment: store.profile.fulfillment, catalogMode: mode };
+        const next: Draft = { businessType: store.profile.businessType, fulfillment: store.profile.fulfillment, currency: store.profile.currency, catalogMode: mode };
         save(from, "catalog", next);
         return [prompt("catalog", next)];
       }
       case "/perfil": {
-        const current = { businessType: store.profile.businessType, businessLabel: store.profile.businessLabel };
+        const current = { businessType: store.profile.businessType, businessLabel: store.profile.businessLabel, currency: store.profile.currency };
         save(from, "type", current);
         return [prompt("type", current)];
       }
@@ -711,20 +743,39 @@ export async function handleMerchant(from: string, text: string): Promise<string
 
     case "type": {
       if (draft.businessType && /^igual\.?$/i.test(message)) {
-        save(from, "fulfillment", draft);
-        return [prompt("fulfillment", draft)];
+        save(from, "currency", draft);
+        return [prompt("currency", draft)];
       }
       const index = /^\d+$/.test(message) ? Number(message) - 1 : -1;
       const listed = TYPE_ORDER[index] ?? TYPE_ORDER.find((t) => normalizeName(BUSINESS_TYPES[t]) === normalizeName(message));
       if (listed) {
-        save(from, "fulfillment", { ...draft, businessType: listed, businessLabel: "" });
-        return [prompt("fulfillment", draft)];
+        save(from, "currency", { ...draft, businessType: listed, businessLabel: "" });
+        return [prompt("currency", draft)];
       }
       if (/^\d+$/.test(message)) return [`Elige un número del 1 al ${TYPE_ORDER.length} o escribe tu giro con tus palabras.`, prompt("type", draft)];
       const label = message.replace(/\s+/g, " ").trim();
       if (label.length < 3 || label.length > 60 || label.startsWith("/")) return ["Tu giro va de 3 a 60 caracteres (por ejemplo: diseño web).", prompt("type", draft)];
-      save(from, "fulfillment", { ...draft, businessType: "otro", businessLabel: label });
-      return [`Listo: *${label}*.`, prompt("fulfillment", draft)];
+      save(from, "currency", { ...draft, businessType: "otro", businessLabel: label });
+      return [`Listo: *${label}*.`, prompt("currency", draft)];
+    }
+
+    case "currency": {
+      const options = currencyOptions();
+      let currency: Currency | undefined;
+      if (draft.currency && /^igual\.?$/i.test(message)) currency = draft.currency;
+      else if (/^\d+$/.test(message)) currency = options[Number(message) - 1];
+      else {
+        const code = message.trim().toUpperCase();
+        currency = isCurrency(code) && options.includes(code) ? code : options.find((c) => normalizeName(CURRENCIES[c].name) === normalizeName(message));
+      }
+      if (!currency) return [`Elige un número del 1 al ${options.length}.`, prompt("currency", draft)];
+      const next = { ...draft, currency };
+      save(from, "fulfillment", next);
+      // Cambiar la moneda no toca los precios guardados: se cobran en USDC y se quedan igual
+      const changed = store && store.profile.currency !== currency
+        ? `Listo: tus precios nuevos van en ${CURRENCIES[currency].name}. Los productos que ya tienes no cambian de precio (están guardados en USDC).`
+        : "";
+      return changed ? [changed, prompt("fulfillment", next)] : [prompt("fulfillment", next)];
     }
 
     case "fulfillment": {
@@ -788,22 +839,22 @@ export async function handleMerchant(from: string, text: string): Promise<string
     }
 
     case "catalog": {
-      const parsed = parseCatalogLines(message);
+      const parsed = parseCatalogLines(message, undefined, draft.currency ?? "MXN");
       if (!parsed.ok) {
         const hint = message.length >= NEAR_TELEGRAM_LIMIT ? `\n\n${SPLIT_HINT}` : "";
         return [`Hay algo que corregir (no guardé nada):\n• ${parsed.problems.join("\n• ")}${hint}\n\nMándame la lista otra vez.`];
       }
       save(from, "catalogConfirm", { ...draft, catalog: parsed.items });
-      return [catalogPreview(parsed.items, message, draft.catalogMode)];
+      return [catalogPreview(parsed.items, message, draft.catalogMode, draft.currency)];
     }
 
     case "catalogConfirm": {
       if (!YES.test(message)) {
         // Lo que no sea un "sí" se toma como la lista corregida
-        const parsed = parseCatalogLines(message);
+        const parsed = parseCatalogLines(message, undefined, draft.currency ?? "MXN");
         if (!parsed.ok) return [`Hay algo que corregir (no guardé nada):\n• ${parsed.problems.join("\n• ")}\n\nO responde *sí* para guardar la lista anterior.`];
         save(from, "catalogConfirm", { ...draft, catalog: parsed.items });
-        return [catalogPreview(parsed.items, message, draft.catalogMode)];
+        return [catalogPreview(parsed.items, message, draft.catalogMode, draft.currency)];
       }
       const items = draft.catalog ?? [];
 
@@ -812,7 +863,7 @@ export async function handleMerchant(from: string, text: string): Promise<string
         const mode = draft.catalogMode ?? "replace";
         const before = listProducts(store.id);
         const changes = catalogChanges(before, items, mode);
-        const preview = savePreview({ storeId: store.id, source: "chat", currency: "MXN", items });
+        const preview = savePreview({ storeId: store.id, source: "chat", currency: draft.currency ?? store.profile.currency, items });
         const result = applyCatalog(preview.id, mode);
         notifyCatalogChange(store, before, changes);
         const note = backToDraftIfPending(store);
@@ -838,7 +889,7 @@ export async function handleMerchant(from: string, text: string): Promise<string
         return [`No pude crear la tienda: ${created.problems.join("; ")}. Empecemos de nuevo.`, prompt("name", {})];
       }
       if (draft.walletVerified) setWalletVerified(created.store.id);
-      applyCatalog(savePreview({ storeId: created.store.id, source: "chat", currency: "MXN", items }).id, "merge");
+      applyCatalog(savePreview({ storeId: created.store.id, source: "chat", currency: draft.currency ?? "MXN", items }).id, "merge");
       save(from, "panel", {});
       return [
         `🎉 ¡Tu tienda quedó como borrador! Solo tú la ves por ahora.\n\nPruébala con /probar (pide algo como si fueras cliente) y cuando te guste, mándala a revisión con /enviar.`,

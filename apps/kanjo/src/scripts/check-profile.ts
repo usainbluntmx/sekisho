@@ -32,6 +32,14 @@ console.log("─── Validación ───");
 const ok = validateProfile(carniceria);
 check("Un perfil completo es válido", ok.ok);
 check("Lo que no se llena toma su valor por defecto", ok.ok && ok.profile.policies === "" && ok.profile.tone === "");
+check("Moneda por defecto: MXN (los perfiles de antes también)", ok.ok && ok.profile.currency === "MXN");
+{
+  const cop = validateProfile({ ...carniceria, currency: "COP" });
+  check("Moneda COP es válida y el agente la ve en sus datos", cop.ok && /Moneda local de la tienda: pesos colombianos \(COP\)/.test(profileForPrompt(cop.profile)));
+  check("Moneda que no está en la lista (EUR) → error que dice cuáles valen", (() => { const r = validateProfile({ ...carniceria, currency: "EUR" }); return !r.ok && /moneda: debe ser uno de MXN, ARS, COP, BRL, VES, PEN, USD/.test(r.problems.join()); })());
+  const usd = validateProfile({ ...carniceria, currency: "USD" });
+  check("En USD el agente no recibe una 'moneda local' aparte", usd.ok && !/Moneda local/.test(profileForPrompt(usd.profile)));
+}
 
 const problems = (input: unknown) => {
   const r = validateProfile(input);

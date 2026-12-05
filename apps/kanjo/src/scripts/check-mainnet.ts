@@ -17,7 +17,7 @@ const healthy = (): MainnetFacts => ({
   operator: "0x0aD57dB2feC0ab359d821Ff1083c6747deD89A61",
   operatorWei: parseEther("0.5"),
   stores: [{ id: "cafe-kanjo", name: "Café Kanjō", merchant: "0xAdc41EBCd5e6cBaC36B688a1c447262A17c56dae", verified: true, owner: "tg-1", payTo: { ok: true, vault: VAULT } }],
-  env: { PUBLIC_BASE_URL: "https://kanjo.zerotwolabs.xyz", FX_MXN_PER_USDC: "18.6", KANJO_ADMIN_ID: "tg-1", AVALANCHE_RPC_URL: "https://rpc.example", NETWORK: "avalancheFuji" },
+  env: { PUBLIC_BASE_URL: "https://kanjo.zerotwolabs.xyz", FX_MXN_PER_USDC: "18.6", FX_RATES: "COP:4100", FX_RATES_DATE: new Date().toISOString().slice(0, 10), KANJO_ADMIN_ID: "tg-1", AVALANCHE_RPC_URL: "https://rpc.example", NETWORK: "avalancheFuji" },
 });
 const levels = (f: MainnetFacts) => evaluateMainnet(f);
 const fails = (f: MainnetFacts) => levels(f).filter((l) => l.level === "fail").map((l) => l.text);
@@ -39,9 +39,15 @@ const soft: MainnetFacts = {
   ...healthy(),
   config: { ...healthy().config, feeChange: { feeBps: 200, effectiveAt: new Date("2026-12-01T00:00:00Z") } },
   stores: [{ ...healthy().stores[0], verified: false, owner: null }],
-  env: { ...healthy().env, AVALANCHE_RPC_URL: undefined, FX_MXN_PER_USDC: undefined, KANJO_ADMIN_ID: undefined },
+  env: { ...healthy().env, AVALANCHE_RPC_URL: undefined, FX_MXN_PER_USDC: undefined, FX_RATES: undefined, KANJO_ADMIN_ID: undefined },
 };
 check("Avisos (no bloquean): sin RPC propia, cambio de comisión, wallet sin firmar, sin dueño ni MERCHANT_WA_ID, sin FX ni admin", fails(soft).length === 0 && warns(soft).length === 6);
+check("Tipos de cambio al día → dice cuáles hay y de qué fecha", levels(healthy()).some((l) => l.level === "ok" && /Tipos de cambio: MXN, COP · revisados el/.test(l.text)));
+check("Tipos de cambio de hace 10 días → aviso con las monedas viejas", warns({ ...healthy(), env: { ...healthy().env, FX_RATES_DATE: new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10) } }).some((t) => /viejos: MXN, COP/.test(t)));
+check("ARS de hace 3 días ya es viejo; MXN de hace 3 días no", (() => {
+  const w = warns({ ...healthy(), env: { ...healthy().env, FX_RATES: "ARS:1450", FX_RATES_DATE: new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10) } });
+  return w.some((t) => /viejos: ARS$|viejos: ARS —/.test(t)) && !w.some((t) => /viejos:.*MXN/.test(t));
+})());
 check("Con MERCHANT_WA_ID, una tienda sin dueño ya no avisa", !warns({ ...soft, env: { ...soft.env, MERCHANT_WA_ID: "tg-1" } }).some((t) => /no tiene dueño/.test(t)));
 check("El reporte cuenta los pendientes", /❌ 1 pendiente\(s\) que impiden ir a mainnet/.test(formatReport(levels({ ...healthy(), chainId: 1 }))));
 

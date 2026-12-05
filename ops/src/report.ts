@@ -56,6 +56,7 @@ export function formatReport(facts: Facts, alerts: Alert[]): string {
       `  ${head}: ${s.stores.length} tienda(s) publicada(s) · ${s.paidOrders24h} pedido(s) pagado(s) en 24 h`,
       `    Avisos: ${s.outbox.pending} pendiente(s), ${s.outbox.failed24h} fallido(s) en 24 h · repartidor: última revisión ${run}`
     );
+    if (s.fx) lines.push(`    Tipos de cambio: ${s.fx.inUse.join(", ") || "—"} · revisados ${s.fx.date ?? "sin fecha"}`);
     if (s.distributor.lastError) lines.push(`    Último error del repartidor (${stamp(new Date(s.distributor.lastError.at))}): ${s.distributor.lastError.message}`);
   }
 

@@ -34,6 +34,8 @@ export interface KanjoStatusJson {
   outbox: { pending: number; oldestPendingMinutes: number | null; failed24h: number };
   distributor: { lastRunAt: string | null; lastError: { at: string; message: string } | null };
   paidOrders24h: number;
+  /** Desde el paso 61 de Kanjō (instancias viejas no lo mandan). */
+  fx?: { date: string | null; inUse: string[]; stale: string[]; missing: string[] };
 }
 
 /** watch.json: qué se vigila. Solo direcciones públicas. */

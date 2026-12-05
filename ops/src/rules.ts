@@ -53,6 +53,16 @@ export function evaluate(facts: Facts, rules: Watch["rules"]): Alert[] {
         text: `${where}: hay ${s.outbox.pending} aviso(s) sin enviar; el más viejo lleva ${s.outbox.oldestPendingMinutes} min.`,
       });
     }
+    if (s.fx && (s.fx.stale.length || s.fx.missing.length)) {
+      const parts = [
+        s.fx.stale.length ? `viejos: ${s.fx.stale.join(", ")} (revisados ${s.fx.date ?? "sin fecha"})` : "",
+        s.fx.missing.length ? `sin tipo de cambio: ${s.fx.missing.join(", ")}` : "",
+      ].filter(Boolean);
+      alerts.push({
+        key: `kanjo:${k.network}:fx`,
+        text: `${where}: tipos de cambio ${parts.join(" · ")}. Actualiza FX_RATES y FX_RATES_DATE en Dokploy y redepliega (los precios ya guardados no cambian; afecta altas nuevas y aproximados).`,
+      });
+    }
     if (s.distributor.lastRunAt && now - Date.parse(s.distributor.lastRunAt) > rules.kanjoDistributorMaxMinutes * 60_000) {
       alerts.push({
         key: `kanjo:${k.network}:distributor`,

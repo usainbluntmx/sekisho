@@ -38,6 +38,35 @@ check("EUR → rechazado (moneda no soportada)", throws(() => toAtomic(45, "EUR"
 check("MXN sin FX → rechazado", throws(() => toAtomic(45, "MXN", NaN), /FX_MXN_PER_USDC/));
 check("Precio 0 → rechazado", throws(() => toAtomic(0, "USD"), /inválido/));
 
+console.log("─── Monedas y tipos de cambio (paso 61) ───");
+{
+  const fx = await import("../currency.js");
+  const env = { FX_RATES: "MXN:19.67, cop=4100,ARS:1450", FX_RATES_DATE: "2026-12-01" } as NodeJS.ProcessEnv;
+  check("FX_RATES se lee con : o =, espacios y minúsculas", fx.rateFor("MXN", env) === 19.67 && fx.rateFor("COP", env) === 4100 && fx.rateFor("ars", env) === 1450);
+  check("USD y USDC valen 1 sin tabla", fx.rateFor("USD", {}) === 1 && fx.rateFor("USDC", {}) === 1);
+  check("MXN cae a FX_MXN_PER_USDC si no está en la tabla", fx.rateFor("MXN", { FX_MXN_PER_USDC: "18.5" }) === 18.5);
+  check("La tabla manda sobre FX_MXN_PER_USDC", fx.rateFor("MXN", { FX_RATES: "MXN:19", FX_MXN_PER_USDC: "18.5" }) === 19);
+  check("Una moneda sin tipo de cambio → undefined", fx.rateFor("BRL", env) === undefined && fx.rateFor("EUR", env) === undefined);
+  const bad = fx.parseFxRates("MXN:19.6,EUR:0.9,USD:1,COP:-3,PEN");
+  check("Entradas mal escritas, EUR, USD o negativas → problemas, y lo bueno se queda", bad.rates.MXN === 19.6 && bad.problems.length === 4);
+  check("Monedas disponibles: las de la tabla más USD, en el orden de la lista", JSON.stringify(fx.availableCurrencies(env)) === JSON.stringify(["MXN", "ARS", "COP", "USD"]));
+  const at = (iso: string) => new Date(iso);
+  check("Al día siguiente nada está viejo", fx.staleCurrencies(["MXN", "ARS", "USD"], at("2026-12-02T12:00:00Z"), env).length === 0);
+  check("A los 3 días ARS ya es viejo; MXN no; USD nunca", JSON.stringify(fx.staleCurrencies(["MXN", "ARS", "USD"], at("2026-12-04T12:00:00Z"), env)) === JSON.stringify(["ARS"]));
+  check("A los 8 días MXN también", fx.staleCurrencies(["MXN"], at("2026-12-09T12:00:00Z"), env).includes("MXN"));
+  check("Sin FX_RATES_DATE, toda moneda en uso cuenta como vieja (menos USD)", JSON.stringify(fx.staleCurrencies(["COP", "USD"], new Date(), { FX_RATES: "COP:4100" })) === JSON.stringify(["COP"]));
+  check("Aproximado local: 1.50 USDC con 4100 COP → «≈ 6,150 COP»", fx.approxLocal(1_500_000, "COP", env) === "≈ 6,150 COP");
+  check("Aproximado chico con decimales: 1 USDC en PEN 3.75 → «≈ 3.75 PEN»", fx.approxLocal(1_000_000, "PEN", { FX_RATES: "PEN:3.75" }) === "≈ 3.75 PEN");
+  check("Sin aproximado para USD o sin tipo de cambio", fx.approxLocal(1_000_000, "USD", env) === "" && fx.approxLocal(1_000_000, "BRL", env) === "");
+  check("6000 COP con 4000 → 1.50 USDC", toAtomic(6000, "COP", 4000) === 1_500_000);
+  check("COP sin tipo de cambio → dice qué poner en FX_RATES", throws(() => toAtomic(6000, "COP", NaN), /FX_RATES \(por ejemplo COP:/));
+  const { parseCatalogLines } = await import("../catalog-lines.js");
+  const pen = parseCatalogLines("Ceviche, S/ 35\nChicha, 8 soles", 3.5, "PEN");
+  check("Renglones en soles: «S/ 35» y «8 soles» se limpian", pen.ok && pen.items[0].price_atomic === 10_000_000 && pen.items[1].price_atomic === 2_290_000);
+  const brl = parseCatalogLines("Açaí, R$ 25", 5, "BRL");
+  check("Renglón en reales: «R$ 25» se limpia", brl.ok && brl.items[0].price_atomic === 5_000_000);
+}
+
 console.log("─── Normalización ───");
 check('"Café Americano" = "CAFE  americano"', normalizeName("Café Americano") === normalizeName("CAFE  americano"));
 const opts = { currency: "USD", sourceUrl: "https://menu.example/carta", maxItems: 3 };

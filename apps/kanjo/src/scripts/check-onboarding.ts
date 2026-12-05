@@ -80,7 +80,12 @@ check("El canal web no puede dar de alta tiendas", (await say("web-abc", "/vende
 check("/vender pregunta el nombre", /cómo se llama tu negocio/i.test((await say(PEPE, "/vender"))!));
 check("Nombre → pregunta el giro con números", /1\. cafetería/.test((await say(PEPE, "Carnicería Don Pepe"))!));
 check("Giro fuera de rango → lo vuelve a pedir", /número del 1 al 5/.test((await say(PEPE, "9"))!));
-check("Giro 4 (carnicería) → pregunta la entrega", /Pasan a recogerlo/.test((await say(PEPE, "4"))!));
+{
+  const ask = (await say(PEPE, "4"))!;
+  check("Giro 4 (carnicería) → pregunta la moneda, solo las que tienen tipo de cambio", /En qué moneda pones tus precios/.test(ask) && /1\. pesos mexicanos \(MXN\)/.test(ask) && /2\. dólares \(USD\)/.test(ask) && !/COP/.test(ask));
+}
+check("Moneda fuera de rango → la vuelve a pedir", /número del 1 al 2/.test((await say(PEPE, "7"))!));
+check("Moneda 1 (MXN) → pregunta la entrega", /Pasan a recogerlo/.test((await say(PEPE, "1"))!));
 check("Las dos → pide la dirección", /dirección/.test((await say(PEPE, "3"))!));
 check("Dirección → pide la zona de entrega", /zona/.test((await say(PEPE, "Av. Juárez 123, Centro"))!));
 check("Zona → pide el horario", /horario/i.test((await say(PEPE, "Centro y Roma"))!));
@@ -121,7 +126,7 @@ db.prepare("UPDATE wallet_links SET expires_at = datetime('now', '-1 minutes') W
 check("Un link vencido → 410 y pide otro", (await sign(pepeWallet, late.token)).status === 410 && (await web.request(`/wallet/${late.token}`)).status === 410);
 check("Lista con errores → no guarda y explica", /no guardé nada[\s\S]*falta el precio/.test((await say(PEPE, "Arrachera, 380, kg, 10\nChorizo"))!));
 const preview = (await say(PEPE, "Arrachera, 380, kg, 10\nChorizo, 160, kg"))!;
-check("Lista válida → vista previa en USDC con el precio en pesos de vuelta", /Arrachera — 20.54 USDC \/ kg \(≈380 MXN\) · hay 10 kg/.test(preview) && store.getStoreByOwner(PEPE) === undefined);
+check("Lista válida → vista previa en USDC con el precio en pesos de vuelta", /Arrachera — 20.54 USDC \/ kg \(≈ 380 MXN\) · hay 10 kg/.test(preview) && store.getStoreByOwner(PEPE) === undefined);
 check("«sí» → crea el borrador", /quedó como borrador/.test((await say(PEPE, "sí"))!));
 const draft = pepeStore();
 check("Borrador con su dueño, contacto, wallet firmada, perfil y 2 productos por kilo", draft.status === "draft" && draft.owner === PEPE && draft.contact === PEPE && draft.merchant_address === pepeWallet.address && wl.walletVerifiedAt(draft.id) !== null && draft.profile.address === "Av. Juárez 123, Centro" && draft.profile.prepMinutes === 20 && store.listProducts(draft.id).length === 2 && store.listProducts(draft.id)[0].unit === "kg");
@@ -172,7 +177,7 @@ const tryOwner = "tg-7";
 store.upsertCustomer(tryOwner, "Prueba");
 await say(tryOwner, "/vender");
 check("Quien está en medio del alta no cuenta para el límite", skipsChatLimit(tryOwner, "Abarrotes Lupita"));
-for (const answer of ["Abarrotes Lupita", "2", "1", "Calle 5 número 10", "saltar"]) await say(tryOwner, answer);
+for (const answer of ["Abarrotes Lupita", "2", "1", "1", "Calle 5 número 10", "saltar"]) await say(tryOwner, answer);
 await sign(privateKeyToAccount(generatePrivateKey()), tokenIn(await say(tryOwner, "saltar")));
 for (const answer of ["Leche 1 L, 28, 10", "sí"]) await say(tryOwner, answer);
 const lupita = store.getStoreByOwner(tryOwner)!;
@@ -409,7 +414,9 @@ console.log("─── Negocio en línea con giro libre (paso 59) ───");
   await say(WEB, "/vender");
   await say(WEB, "Estudio Web Richi");
   const typed = (await say(WEB, "Diseño web"))!;
-  check("Giro escrito con sus palabras → lo confirma y pregunta la entrega con 5 opciones", /Listo: \*Diseño web\*/.test(typed) && /4\. En línea o digital/.test(typed) && /5\. Lo acuerdas/.test(typed));
+  check("Giro escrito con sus palabras → lo confirma y pregunta la moneda", /Listo: \*Diseño web\*/.test(typed) && /En qué moneda/.test(typed));
+  const fulfillAsk = (await say(WEB, "pesos mexicanos"))!;
+  check("Moneda por nombre → pregunta la entrega con 5 opciones", /4\. En línea o digital/.test(fulfillAsk) && /5\. Lo acuerdas/.test(fulfillAsk));
   check("Entrega 6 → lo vuelve a pedir", /número del 1 al 5/.test((await say(WEB, "6"))!));
   check("En línea (4) → se salta la dirección y pide el horario", /horario/i.test((await say(WEB, "4"))!));
   check("…y pide el tiempo de entrega (no de preparación)", /En cuánto tiempo entregas/.test((await say(WEB, "saltar"))!));
@@ -422,15 +429,16 @@ console.log("─── Negocio en línea con giro libre (paso 59) ───");
   check("Perfil guardado: giro libre, en línea, sin dirección y 3 días",
     web59.profile.businessLabel === "Diseño web" && web59.profile.businessType === "otro" && web59.profile.fulfillment === "online" && web59.profile.address === "" && web59.profile.prepMinutes === 4320);
   const panel59 = (await say(WEB, "/vender"))!;
-  check("El panel dice lo que leerá el cliente al pagar", /La tienda te contactará por este chat para entregarte tu pedido \(tiempo de entrega: unos 3 días\)/.test(panel59) && /\/perfil — cambiar giro, entrega/.test(panel59));
+  check("El panel dice lo que leerá el cliente al pagar", /La tienda te contactará por este chat para entregarte tu pedido \(tiempo de entrega: unos 3 días\)/.test(panel59) && /\/perfil — cambiar giro, moneda, entrega/.test(panel59));
   await say(WEB, "/enviar acepto");
   const review = db.prepare("SELECT body FROM outbox WHERE recipient = ? AND body LIKE '%Tienda para revisar%' ORDER BY id DESC").get(ADMIN) as { body: string };
-  check("La revisión del admin muestra el giro, la entrega en línea y 'sin local físico'", /Giro: Diseño web/.test(review.body) && /Entrega: en línea o digital/.test(review.body) && /sin local físico/.test(review.body));
+  check("La revisión del admin muestra el giro, la entrega en línea y 'sin local físico'", /Giro: Diseño web/.test(review.body) && /Entrega: en línea o digital/.test(review.body) && /Moneda: pesos mexicanos \(MXN\) · 1 USDC ≈ 18\.5 MXN/.test(review.body) && /sin local físico/.test(review.body));
 
   await say(WEB, "/vender");
   const perfilReply = (await say(WEB, "/perfil"))!;
   check("/perfil empieza por el giro y ofrece dejarlo igual", /igual\* para dejar «Diseño web»/.test(perfilReply));
-  await say(WEB, "igual");
+  check("…luego la moneda, también con *igual*", /igual\* para dejar pesos mexicanos \(MXN\)/.test((await say(WEB, "igual"))!));
+  check("*igual* en la moneda no avisa nada y pasa a la entrega", /Lo acuerdas/.test((await say(WEB, "igual"))!));
   await say(WEB, "5");
   await say(WEB, "saltar");
   check("Cambiar a 'a coordinar' guarda el perfil sin perder el giro", /Perfil actualizado/.test((await say(WEB, "1 semana"))!) &&
@@ -541,6 +549,51 @@ console.log("─── Catálogo flexible (paso 60) ───");
   if (prevMax !== undefined) process.env.ONBOARDING_MAX_DRAFTS = prevMax;
 }
 
+console.log("─── Moneda por tienda (paso 61) ───");
+{
+  const prevMax = process.env.ONBOARDING_MAX_DRAFTS;
+  process.env.MERCHANT_ONBOARDING = "on";
+  delete process.env.ONBOARDING_MAX_DRAFTS;
+  process.env.FX_RATES = "COP:4000,ARS:1450";
+  const CO = "tg-61";
+  store.upsertCustomer(CO, "Tienda Bogotá");
+  await say(CO, "/vender");
+  await say(CO, "Café Bogotá");
+  const ask = (await say(CO, "1"))!;
+  check("Con FX_RATES, ofrece las monedas que tienen tipo de cambio (en orden)", /1\. pesos mexicanos \(MXN\)\n2\. pesos argentinos \(ARS\)\n3\. pesos colombianos \(COP\)\n4\. dólares \(USD\)/.test(ask) && !/BRL|VES|PEN/.test(ask));
+  check("Una moneda sin tipo de cambio (BRL) no se puede elegir", /número del 1 al 4/.test((await say(CO, "BRL"))!));
+  check("Por código (COP) → pasa a la entrega", /Pasan a recogerlo/.test((await say(CO, "cop"))!));
+  await say(CO, "1");
+  await say(CO, "Calle 10 # 5-20, Bogotá");
+  await say(CO, "saltar");
+  const walletAsk = (await say(CO, "15 min"))!;
+  await sign(privateKeyToAccount(generatePrivateKey()), tokenIn(walletAsk));
+  check("Pide los productos con el precio en pesos colombianos", /precio en pesos colombianos/.test(outbox("wallet-ok:")?.body ?? ""));
+  const preview = (await say(CO, "Tinto, 6000\nBandeja, 32000, pieza, 5"))!;
+  check("Vista previa: 6000 COP → 1.50 USDC, con el aproximado en COP de vuelta", /Tinto — 1\.50 USDC \(≈ 6,000 COP\)/.test(preview) && /Bandeja — 8(\.00)? USDC \(≈ 32,000 COP\)/.test(preview));
+  await say(CO, "sí");
+  const co = store.getStoreByOwner(CO)!;
+  check("La tienda guarda COP y los precios en USDC", co.profile.currency === "COP" && store.listProducts(co.id).find((p) => p.name === "Tinto")?.price_atomic === 1_500_000);
+  const panel = (await say(CO, "/vender"))!;
+  check("El panel muestra la moneda y su tipo de cambio", /Moneda: pesos colombianos \(COP\) · 1 USDC ≈ 4,000 COP/.test(panel));
+  const { executeTool } = await import("../tools.js");
+  const listed = JSON.parse(executeTool("catalog_list", {}, { storeId: co.id, customerWaId: CLIENTE }).content) as Record<string, unknown>[];
+  check("El agente ve el precio en USDC y el aproximado local", listed.some((x) => x.name === "Tinto" && x.price_usdc === "1.50" && x.price_local === "≈ 6,000 COP"));
+  await say(CO, "/perfil");
+  await say(CO, "igual");
+  const changed = (await say(CO, "1"))!;
+  check("Cambiar la moneda avisa que los precios guardados no cambian", /tus precios nuevos van en pesos mexicanos/.test(changed) && /no cambian de precio/.test(changed));
+  await say(CO, "1");
+  await say(CO, "Calle 10 # 5-20, Bogotá");
+  await say(CO, "saltar");
+  await say(CO, "15 min");
+  check("…y se guarda MXN sin tocar los precios en USDC", store.getStore(co.id)!.profile.currency === "MXN" && store.listProducts(co.id).find((p) => p.name === "Tinto")?.price_atomic === 1_500_000);
+  delete process.env.FX_RATES;
+  await say(CO, "/salir");
+  process.env.MERCHANT_ONBOARDING = "off";
+  if (prevMax !== undefined) process.env.ONBOARDING_MAX_DRAFTS = prevMax;
+}
+
 console.log("─── /status para el monitor ───");
 {
   const status = await import("../status.js");
@@ -553,6 +606,17 @@ console.log("─── /status para el monitor ───");
   check("Red, chainId y operador", s.network === "avalanche" && s.chainId === 43114 && s.operator.startsWith("0x9953"));
   check("Cuenta avisos pendientes y fallidos del último día", s.outbox.failed24h >= 1 && typeof s.outbox.pending === "number");
   check("Salud del repartidor: última revisión y último error en una línea", s.distributor.lastRunAt === "2026-11-30T10:00:00.000Z" && s.distributor.lastError?.message === "0xabc: The request took too long.");
+  const prevFx = { rates: process.env.FX_RATES, date: process.env.FX_RATES_DATE };
+  process.env.FX_RATES = "MXN:19.67";
+  process.env.FX_RATES_DATE = new Date().toISOString().slice(0, 10);
+  const fresh = status.kanjoStatus({ network: "avalanche", chainId: 43114, operator: "0x9953e42a0bB322756017EE66AdfefA7315Da9a4a" }).fx;
+  process.env.FX_RATES_DATE = new Date(Date.now() - 9 * 86_400_000).toISOString().slice(0, 10);
+  const old = status.kanjoStatus({ network: "avalanche", chainId: 43114, operator: "0x9953e42a0bB322756017EE66AdfefA7315Da9a4a" }).fx;
+  check("fx: con la tabla al día, nada viejo ni faltante (tiendas viejas cuentan como MXN)", fresh.inUse.includes("MXN") && fresh.stale.length === 0 && fresh.missing.length === 0);
+  check("fx: con la tabla de hace 9 días, MXN sale como vieja", old.stale.includes("MXN"));
+  process.env.FX_RATES = prevFx.rates ?? "";
+  if (prevFx.date === undefined) delete process.env.FX_RATES_DATE; else process.env.FX_RATES_DATE = prevFx.date;
+  if (prevFx.rates === undefined) delete process.env.FX_RATES;
   const json = JSON.stringify(s);
   check("No expone ids de Telegram, nombres ni textos de avisos", !/tg-\d|Persona|"body"/.test(json));
 }

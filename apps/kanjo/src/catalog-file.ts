@@ -4,7 +4,8 @@
  * peso con demasiados decimales se rechaza con una explicación, y la tienda queda como estaba.
  */
 import { z } from "zod";
-import { normalizeName, toAtomic, type CatalogItem } from "./catalog-normalize.js";
+import { missingRate, normalizeName, toAtomic, type CatalogItem } from "./catalog-normalize.js";
+import { CURRENCY_CODES, rateFor } from "./currency.js";
 import { UNIT_LABELS } from "./units.js";
 
 export const MAX_FILE_ITEMS = 200;
@@ -25,7 +26,7 @@ const itemSchema = z
 
 const fileSchema = z
   .object({
-    currency: z.enum(["MXN", "USD", "USDC"]).default("MXN"),
+    currency: z.enum([...CURRENCY_CODES, "USDC"] as unknown as [string, ...string[]]).default("MXN"),
     items: z.array(itemSchema).min(1, "el catálogo no tiene productos").max(MAX_FILE_ITEMS, `máximo ${MAX_FILE_ITEMS} productos`),
   })
   .strict();
@@ -51,7 +52,8 @@ export type CatalogFileResult =
   | { ok: false; problems: string[] };
 
 /** Valida el archivo y lo convierte a productos listos para el diff (precios en USDC atómico, stock en unidades base). */
-export function parseCatalogFile(input: unknown, fxMxnPerUsdc = Number(process.env.FX_MXN_PER_USDC)): CatalogFileResult {
+/** `fx` (unidades de la moneda del archivo por 1 USDC) reemplaza al de FX_RATES cuando se pasa. */
+export function parseCatalogFile(input: unknown, fx?: number): CatalogFileResult {
   const parsed = fileSchema.safeParse(input);
   const raw = (input as { items?: { name?: unknown }[] })?.items;
   const label = (index: number) => {
@@ -71,10 +73,10 @@ export function parseCatalogFile(input: unknown, fxMxnPerUsdc = Number(process.e
     return { ok: false, problems };
   }
 
-  // Sin tipo de cambio no se puede convertir ningún precio en MXN: un solo aviso, no uno por producto
-  if (parsed.data.currency === "MXN" && !(fxMxnPerUsdc > 0)) {
-    return { ok: false, problems: ["moneda: los precios están en MXN y falta FX_MXN_PER_USDC (pesos por 1 USDC, por ejemplo 18.5) en .env"] };
-  }
+  // Sin tipo de cambio no se puede convertir ningún precio: un solo aviso, no uno por producto
+  const currency = parsed.data.currency;
+  const rate = currency === "USD" || currency === "USDC" ? 1 : fx !== undefined ? fx : rateFor(currency);
+  if (!(rate !== undefined && rate > 0)) return { ok: false, problems: [`moneda: los precios están en ${currency} y ${missingRate(currency)}`] };
 
   const problems: string[] = [];
   const seen = new Map<string, number>();
@@ -95,7 +97,7 @@ export function parseCatalogFile(input: unknown, fxMxnPerUsdc = Number(process.e
       items.push({
         name: item.name,
         description: item.description,
-        price_atomic: toAtomic(item.price, parsed.data.currency, fxMxnPerUsdc),
+        price_atomic: toAtomic(item.price, currency, rate),
         unit: item.unit,
         category: item.category,
         image_url: item.image_url ?? null,

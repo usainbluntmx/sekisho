@@ -5,6 +5,7 @@
  * producción, y dice qué falta: red, contratos, USDC, gas del operador, tiendas y variables.
  */
 import { formatEther, getAddress, isAddress, type Address } from "viem";
+import { availableCurrencies, fxDate, staleCurrencies } from "./currency.js";
 
 export type Level = "ok" | "warn" | "fail";
 export interface CheckLine {
@@ -90,12 +91,25 @@ export function evaluateMainnet(f: MainnetFacts): CheckLine[] {
   // Variables
   const base = f.env.PUBLIC_BASE_URL ?? "";
   add(base.startsWith("https://") ? "ok" : "fail", "Variables", `PUBLIC_BASE_URL ${base || "(vacía)"}${base.startsWith("https://") ? "" : " — debe ser https"}`);
-  add(f.env.FX_MXN_PER_USDC ? "ok" : "warn", "Variables", f.env.FX_MXN_PER_USDC ? `FX_MXN_PER_USDC ${f.env.FX_MXN_PER_USDC} (revísalo contra el FIX de Banxico)` : "FX_MXN_PER_USDC vacío: el alta de comerciantes no puede convertir precios en pesos");
+  for (const l of fxLines(f.env as NodeJS.ProcessEnv)) add(l.level, "Variables", l.text);
   add(f.env.KANJO_ADMIN_ID ? "ok" : "warn", "Variables", f.env.KANJO_ADMIN_ID ? "KANJO_ADMIN_ID configurado" : "KANJO_ADMIN_ID vacío: nadie puede aprobar tiendas ni cambios de wallet");
   if (f.env.NETWORK === "avalanche") add("ok", "Variables", "NETWORK=avalanche (ya en mainnet)");
   else add("ok", "Variables", `NETWORK=${f.env.NETWORK || "avalancheFuji"} → cuando todo esté en verde, cámbiala a avalanche y redepliega`);
 
   return lines;
+}
+
+/** Tipos de cambio: cuáles hay, de qué fecha, y si ya están viejos. Sin MXN, un solo aviso (como antes). */
+export function fxLines(env: NodeJS.ProcessEnv, now = new Date()): { level: Level; text: string }[] {
+  const codes = availableCurrencies(env).filter((c) => c !== "USD");
+  if (!codes.includes("MXN")) return [{ level: "warn", text: "Sin tipo de cambio de MXN (FX_RATES o FX_MXN_PER_USDC): el alta de comerciantes no puede convertir precios en pesos" }];
+  const date = fxDate(env);
+  const out: { level: Level; text: string }[] = [
+    { level: "ok", text: `Tipos de cambio: ${codes.join(", ")}${date ? ` · revisados el ${env.FX_RATES_DATE}` : " · sin FX_RATES_DATE"}` },
+  ];
+  const stale = staleCurrencies(codes, now, env);
+  if (stale.length) out.push({ level: "warn", text: `Tipos de cambio viejos: ${stale.join(", ")} — actualiza FX_RATES y FX_RATES_DATE` });
+  return out;
 }
 
 const ICON: Record<Level, string> = { ok: "✅", warn: "⚠️ ", fail: "❌" };

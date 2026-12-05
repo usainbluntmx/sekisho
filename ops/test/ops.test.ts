@@ -256,6 +256,21 @@ test("Kanjō: red cruzada, avisos fallidos o atascados y repartidor detenido ale
   assert.match(formatReport(f, []), /Último error del repartidor .*: timeout/);
 });
 
+test("Kanjō: tipos de cambio viejos o faltantes alertan; sin el campo fx (instancia vieja) no", () => {
+  const f = healthy();
+  f.kanjo = [kanjoEntry(kanjoStatus({ fx: { date: "2026-11-01", inUse: ["ARS", "MXN"], stale: ["ARS", "MXN"], missing: [] } }))];
+  const [alert] = evaluate(f, rules);
+  assert.equal(alert?.key, "kanjo:avalanche:fx");
+  assert.match(alert!.text, /viejos: ARS, MXN \(revisados 2026-11-01\)/);
+  assert.match(formatReport(f, []), /Tipos de cambio: ARS, MXN · revisados 2026-11-01/);
+  f.kanjo = [kanjoEntry(kanjoStatus({ fx: { date: "2026-11-02", inUse: ["COP"], stale: [], missing: ["COP"] } }))];
+  assert.match(evaluate(f, rules)[0]!.text, /sin tipo de cambio: COP/);
+  f.kanjo = [kanjoEntry(kanjoStatus({ fx: { date: "2026-11-02", inUse: ["MXN"], stale: [], missing: [] } }))];
+  assert.deepEqual(evaluate(f, rules), []);
+  f.kanjo = [kanjoEntry(kanjoStatus())];
+  assert.deepEqual(evaluate(f, rules), []);
+});
+
 test("withKanjo suma el operador y las tiendas de Kanjō sin duplicar direcciones", () => {
   const watch = structuredClone(watchJson) as unknown as Watch;
   const status = kanjoStatus({ stores: [{ id: "tornillo", merchant: STORE_WALLET, lastPaidAt: null }, { id: "dup", merchant: MERCHANT, lastPaidAt: null }] });
