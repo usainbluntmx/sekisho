@@ -4,7 +4,7 @@
 
 Sekisho turns any API or MCP tool into a paid endpoint that AI agents can pay for with USDC, using the [x402](https://x402.org) protocol. Every payment lands in the seller's on-chain **SplitVault**, which can only pay out the platform fee and the seller's share. The SDK's **distributor** triggers those splits for you, in batches, so gas doesn't eat small payments.
 
-> Status: `v0.5.0` — live on **Avalanche C-Chain mainnet** and Fuji testnet. Contracts are verified, tested and statically analyzed; see [SECURITY.md](https://github.com/usainbluntmx/sekisho/blob/main/SECURITY.md).
+> Status: `v0.5.3` — live on **Avalanche C-Chain mainnet** and Fuji testnet. Contracts are verified, tested and statically analyzed; see [SECURITY.md](https://github.com/usainbluntmx/sekisho/blob/main/SECURITY.md).
 
 ## Install
 
@@ -64,6 +64,8 @@ const { total, fee, merchantAmount } = await sekisho.pending("0xSeller...");
 ```ts
 import { paymentMiddleware, x402ResourceServer } from "@x402/hono";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
+import { nonceManager } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import {
   createSekishoClient,
   createPaymentOption,
@@ -72,7 +74,9 @@ import {
   toFacilitatorClient,
 } from "@zero-two-labs/sekisho";
 
-// The operator key settles payments and runs splits: it needs AVAX for gas, and has no permissions on the contracts
+// The operator key settles payments and runs splits: it needs AVAX for gas, and has no permissions on the contracts.
+// Settlements and splits send from the same key, so give it viem's nonceManager: two sends at once never take the same nonce.
+const operator = privateKeyToAccount(process.env.OPERATOR_PRIVATE_KEY as `0x${string}`, { nonceManager });
 const sekisho = createSekishoClient({ network: "avalancheFuji", account: operator });
 const option = await createPaymentOption(sekisho, { merchant: "0xSeller...", price: "0.01" });
 
@@ -150,6 +154,8 @@ const distributor = createSekishoDistributor({
 distributor.start();
 ```
 
+A split is only reported once its transaction succeeded: `distribute()` throws if it reverts (for example, because another keeper split that vault first), and `onDistributed` gets `total` and `fee` from the vault's `Distributed` event, not from the read before sending. `distributeWithReceipt()` returns those amounts too (`{ hash, vault, token, total, fee, merchantAmount }`). An error thrown by `onDistributed` goes to `onError`; the split still counts as done. A `check({ force: true })` requested while another check runs is repeated, forced, when it ends.
+
 The age of pending payments is tracked in memory. After a restart it counts from the first check that finds a balance, so a split can come later than planned, never earlier.
 
 **Standalone keeper.** `distribute()` is permissionless: any key with AVAX can run the splits for one or many sellers, separate from the server that charges. See [`examples/keeper.ts`](examples/keeper.ts) (`--once` runs a single check, for cron).
@@ -163,7 +169,7 @@ const { feeBps, feeChange } = await sekisho.getConfig();
 // feeChange: null, or { feeBps, effectiveAt } for a scheduled change (also: sekisho.getFeeChange())
 ```
 
-The treasury address can be changed by the owner without delay; that only affects where the platform fee goes (max 10%), never the seller's share.
+The treasury address can be changed by the owner without delay. The fee stays capped at 10%, but a split pays the treasury and the seller in the same transaction: if USDC refuses the transfer to the treasury (a blacklisted address, for example), every split reverts until the treasury is fixed. The seller's funds stay in the vault, not lost, but they cannot be split meanwhile, not even before a scheduled fee change applies. See "Known limits" in [SECURITY.md](https://github.com/usainbluntmx/sekisho/blob/main/SECURITY.md).
 
 ## Merchant rotation
 
@@ -198,14 +204,23 @@ Run them from `sdk/` with a `.env` based on [`.env.example`](.env.example). They
 
 ## RPC
 
-By default the SDK uses Avalanche's official public RPC with publicnode as automatic backup: if one endpoint fails (403, 429, 5xx or timeout), requests move to the next one. For production, pass your own RPC (or a list); the public endpoints stay as backup.
+By default the SDK uses Avalanche's official public RPC with publicnode as automatic backup: if one endpoint fails (403, 429, 5xx or timeout), requests move to the next one. For production, pass your own RPC (or a list); the public endpoints stay as backup. Empty strings are ignored, so an unset environment variable never becomes an RPC.
 
 ```ts
 const sekisho = createSekishoClient({
   network: "avalancheFuji",
   rpcUrl: process.env.AVALANCHE_FUJI_RPC_URL, // optional: string or string[]
+  publicFallback: true, // false: only your RPCs (a local node or fork, or to keep receipts off other RPCs)
 });
 ```
+
+`createSekishoFacilitator` takes the same `rpcUrl` and `publicFallback`.
+
+## Safety checks
+
+- **Receipts:** `createVault`, `distribute`, `proposeMerchant` and `acceptMerchant` throw if the transaction reverts. viem returns a reverted receipt without throwing, so a mined hash alone would not prove anything happened.
+- **Zero address:** `getPayTo`, `pending`, `createVault`, `distribute` and `createPaymentOption` refuse `0x0000…0000` as the seller. The factory would quote a vault address for it, but that vault can never be created, so USDC paid there would have no way out.
+- **Gas:** every write is sent with the estimate + 20%, capped at `SETTLEMENT_GAS_CAP` (1,000,000). For the SDK's own transactions (`distribute`, `createVault`, rotation) an absurd estimate is sent at the cap. For a settlement, the transaction comes from the payer's signature: if it needs more gas than the cap (an expensive ERC-1271 signature, for example), it is not sent at all, instead of a transaction that would run out of gas and burn the operator's AVAX.
 
 ## Deployments
 

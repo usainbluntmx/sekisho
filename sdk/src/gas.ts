@@ -13,3 +13,14 @@ export function settlementGasLimit(estimated: bigint, cap: bigint = SETTLEMENT_G
   const padded = (estimated * 12n) / 10n;
   return padded > cap ? cap : padded;
 }
+/**
+ * Límite de gas para transacciones que arma un tercero (la liquidación de un pago firmado por el
+ * cliente, o un despliegue ERC-6492): si la estimación ya pasa el tope, lanza en lugar de enviar una
+ * transacción recortada que fallaría por falta de gas y quemaría el AVAX del operador.
+ */
+export function strictSettlementGasLimit(estimated: bigint, cap: bigint = SETTLEMENT_GAS_CAP): bigint {
+  if (estimated > cap) {
+    throw new Error(`Sekisho: la transacción necesita ${estimated} de gas, más que el tope de ${cap}; no se envía`);
+  }
+  return settlementGasLimit(estimated, cap);
+}

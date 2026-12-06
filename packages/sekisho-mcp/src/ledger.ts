@@ -3,6 +3,8 @@ import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 
 export interface SpendEntry {
+  /** Id de la reserva (desde 0.1.3; los registros anteriores no lo tienen). */
+  id?: string;
   at: string; // ISO
   network: string; // CAIP-2
   amount: string; // USDC atómico
@@ -20,6 +22,23 @@ export interface LedgerOptions {
 }
 
 const DAY_MS = 86_400_000;
+
+/** Una entrada bien formada: fecha legible, red, monto atómico entero no negativo. Lo demás no se cuenta como cero. */
+function isEntry(value: unknown): value is SpendEntry {
+  const e = value as Partial<SpendEntry> | null;
+  return (
+    typeof e === "object" &&
+    e !== null &&
+    typeof e.at === "string" &&
+    Number.isFinite(Date.parse(e.at)) &&
+    typeof e.network === "string" &&
+    typeof e.amount === "string" &&
+    /^[0-9]+$/.test(e.amount) &&
+    typeof e.tool === "string" &&
+    (e.id === undefined || typeof e.id === "string") &&
+    (e.tx === undefined || typeof e.tx === "string")
+  );
+}
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 const sleepSync = (ms: number) => Atomics.wait(sleeper, 0, 0, ms);
 
@@ -46,8 +65,10 @@ export class SpendLedger {
   private static read(file: string): SpendEntry[] {
     if (!existsSync(file)) return [];
     try {
-      const parsed = JSON.parse(readFileSync(file, "utf8")) as { entries?: SpendEntry[] };
-      return Array.isArray(parsed.entries) ? parsed.entries : [];
+      const parsed = JSON.parse(readFileSync(file, "utf8")) as { entries?: unknown };
+      if (parsed.entries === undefined) return [];
+      if (!Array.isArray(parsed.entries) || !parsed.entries.every(isEntry)) throw new Error("estructura inválida");
+      return parsed.entries;
     } catch {
       // Un registro ilegible NO se trata como "cero gastado": se rechaza para no saltarse el tope
       throw new Error(`No se pudo leer el registro de gasto ${file}; revísalo o bórralo si sabes que está vacío`);
@@ -129,6 +150,26 @@ export class SpendLedger {
     this.withLock(() => {
       const entries = SpendLedger.read(this.file);
       this.write(entries.filter((e) => now - Date.parse(e.at) < 7 * DAY_MS).concat(entry));
+    });
+  }
+
+  /** Devuelve una reserva cuya firma no llegó a crearse (con candado). */
+  release(id: string): void {
+    this.withLock(() => {
+      const entries = SpendLedger.read(this.file);
+      const kept = entries.filter((e) => e.id !== id);
+      if (kept.length !== entries.length) this.write(kept);
+    });
+  }
+
+  /** Completa el hash de una reserva concreta cuando llega la liquidación (relee: no pisa a otros). */
+  attachTxTo(id: string, tx: string): void {
+    this.withLock(() => {
+      const entries = SpendLedger.read(this.file);
+      const entry = entries.find((e) => e.id === id);
+      if (!entry || entry.tx) return;
+      entry.tx = tx;
+      this.write(entries);
     });
   }
 

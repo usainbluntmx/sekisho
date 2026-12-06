@@ -113,6 +113,12 @@ describe("createPaymentOption", () => {
   it("rechaza un precio de 0", async () => {
     await expect(createPaymentOption(mockClient, { merchant: VAULT, price: "0" })).rejects.toThrow(/mayor a 0/);
   });
+
+  it("rechaza la dirección cero aunque el cliente traiga su propio getPayTo (0.5.3)", async () => {
+    await expect(
+      createPaymentOption(mockClient, { merchant: "0x0000000000000000000000000000000000000000", price: "0.01" })
+    ).rejects.toThrow(/0x0000/);
+  });
 });
 
 describe("createSekishoFetch (topes de gasto del agente)", () => {

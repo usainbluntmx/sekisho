@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.3 — 2026-12-06
+
+Fixes from an external review. No breaking changes; contracts are unchanged (v3).
+
+- **Writes check the receipt:** `createVault`, `distribute`, `proposeMerchant` and `acceptMerchant` now throw if the transaction reverts. Before, viem's reverted receipt was taken as success, and the distributor could log a split (and call `onDistributed`) for a transaction that split nothing, for example when another keeper split the vault first.
+- **New `distributeWithReceipt()`:** returns `{ hash, vault, token, total, fee, merchantAmount }` from the vault's `Distributed` event. The distributor uses it, so `onDistributed` reports what was actually split, not the read before sending.
+- **Zero address refused:** `getPayTo`, `pending`, `createVault`, `distribute` and `createPaymentOption` throw for `0x0000…0000`. The factory quotes a vault address for it, but that vault can never be created, so a payment there had no way out.
+- **Settlement gas:** the facilitator no longer sends a settlement whose estimate exceeds `SETTLEMENT_GAS_CAP`, or an explicit `gas` above it: that transaction would run out of gas and burn the operator's AVAX. New `strictSettlementGasLimit()`. The SDK's own writes still cap an absurd estimate, as before.
+- **Distributor:** a `check({ force: true })` requested during another check is repeated forced (the flag used to be lost), and an error in `onDistributed` goes to `onError` without marking the split as failed.
+- **RPC:** new `publicFallback` option (client, facilitator and `createSekishoTransport`); `false` uses only your RPCs. Empty strings in `rpcUrl` are ignored.
+- **Docs and examples:** the operator account uses viem's `nonceManager` in the README and in `seller-server`, `mcp-server` and `keeper`; the README explains that a treasury USDC refuses blocks every split.
+
 ## 0.5.2 — 2026-10-31
 
 Dependency update only; no API changes.

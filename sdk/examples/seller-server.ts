@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { paymentMiddleware, x402ResourceServer } from "@x402/hono";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
+import { nonceManager } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   createSekishoClient,
@@ -16,7 +17,8 @@ const PORT = Number(process.env.PORT ?? 4021);
 const PRICE = process.env.PRICE_USDC ?? "0.01";
 
 // Llave del servidor: liquida los pagos y reparte (necesita AVAX para gas, ningún permiso en los contratos)
-const operator = privateKeyToAccount(requireKey("FACILITATOR_PRIVATE_KEY"));
+// nonceManager: liquidaciones y repartos salen de la misma llave sin pisarse el nonce
+const operator = privateKeyToAccount(requireKey("FACILITATOR_PRIVATE_KEY"), { nonceManager });
 
 // 1) Sekisho arma la opción de pago con payTo = vault del vendedor
 const sekisho = createSekishoClient({ network, account: operator });

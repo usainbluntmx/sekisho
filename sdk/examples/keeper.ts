@@ -1,4 +1,4 @@
-import { getAddress, type Address } from "viem";
+import { getAddress, nonceManager, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { createSekishoClient, createSekishoDistributor } from "../src/index.js";
 import { MERCHANT, network, policyFromEnv, requireKey } from "./env.js";
@@ -19,7 +19,8 @@ const merchants: Address[] = process.env.MERCHANTS
   ? process.env.MERCHANTS.split(",").map((value) => getAddress(value.trim()))
   : [MERCHANT];
 
-const account = privateKeyToAccount(requireKey(process.env.KEEPER_PRIVATE_KEY ? "KEEPER_PRIVATE_KEY" : "FACILITATOR_PRIVATE_KEY"));
+// nonceManager: liquidaciones y repartos salen de la misma llave sin pisarse el nonce
+const account = privateKeyToAccount(requireKey(process.env.KEEPER_PRIVATE_KEY ? "KEEPER_PRIVATE_KEY" : "FACILITATOR_PRIVATE_KEY"), { nonceManager });
 const sekisho = createSekishoClient({ network, account });
 
 const distributor = createSekishoDistributor({

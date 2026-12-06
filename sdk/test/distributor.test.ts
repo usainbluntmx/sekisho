@@ -162,6 +162,44 @@ describe("createSekishoDistributor", () => {
     expect(balances[MERCHANT]).toBe(0n);
   });
 
+  it("un check({ force: true }) pedido durante otra revisión se repite forzado (0.5.3)", async () => {
+    const balances: Record<string, bigint> = { [MERCHANT]: usdc("5") };
+    const { client, distribute } = mockSekisho(balances);
+    // Mientras se reparte entra 0.01 USDC: solo un reparto forzado lo movería
+    distribute.mockImplementationOnce(async (merchant: Address) => {
+      balances[merchant] = usdc("0.01");
+      return TX;
+    });
+    const distributor = createSekishoDistributor({ sekisho: client, merchants: [MERCHANT], log: () => {} });
+    const first = distributor.check();
+    expect(await distributor.check({ force: true })).toHaveLength(0);
+    await first;
+    await vi.waitFor(() => expect(distribute).toHaveBeenCalledTimes(2));
+    expect(balances[MERCHANT]).toBe(0n);
+  });
+
+  it("usa los montos del evento (distributeWithReceipt) y un error de onDistributed no marca el reparto como fallido (0.5.3)", async () => {
+    const { client } = mockSekisho({ [MERCHANT]: usdc("5") });
+    // Entre la lectura (5) y el reparto entró otro pago: el evento dice 6
+    (client as unknown as { distributeWithReceipt: unknown }).distributeWithReceipt = vi.fn(async () => ({
+      hash: TX,
+      total: usdc("6"),
+      fee: usdc("0.09"),
+      merchantAmount: usdc("5.91"),
+    }));
+    const onDistributed = vi.fn(async () => {
+      throw new Error("la base está ocupada");
+    });
+    const onError = vi.fn();
+    const distributor = createSekishoDistributor({ sekisho: client, merchants: [MERCHANT], onDistributed, onError, log: () => {} });
+    const [result] = await distributor.check();
+    expect(onDistributed).toHaveBeenCalledWith(expect.objectContaining({ total: usdc("6"), fee: usdc("0.09") }));
+    expect(result.tx).toBe(TX);
+    expect(result.error).toBeUndefined();
+    expect(result.pending).toBe("6");
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), MERCHANT);
+  });
+
   it("acepta la lista de vendedores como función", async () => {
     const { client } = mockSekisho({ [MERCHANT]: usdc("5") });
     const distributor = createSekishoDistributor({ sekisho: client, merchants: async () => [MERCHANT], log: () => {} });

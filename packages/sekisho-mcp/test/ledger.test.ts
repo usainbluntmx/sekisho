@@ -75,3 +75,28 @@ test("8 procesos a la vez contra el mismo registro: nunca se pasa del tope", asy
   assert.equal(saved.length, 20, "y quedan exactamente 20 registrados");
   assert.equal(new SpendLedger(file).spentLast24h(NET), 20n);
 });
+
+test("0.1.3: un registro con montos negativos o mal formados se rechaza (no cuenta como cero)", () => {
+  for (const bad of [
+    { entries: [{ at: new Date().toISOString(), network: NET, amount: "-5", tool: "x" }] },
+    { entries: [{ at: "ayer", network: NET, amount: "5", tool: "x" }] },
+    { entries: [{ network: NET, amount: "5" }] },
+    { entries: "nada" },
+  ]) {
+    const file = fresh();
+    writeFileSync(file, JSON.stringify(bad));
+    assert.throws(() => new SpendLedger(file), /No se pudo leer el registro/);
+  }
+});
+
+test("0.1.3: release devuelve solo esa reserva y attachTxTo completa la reserva correcta", () => {
+  const file = fresh();
+  const ledger = new SpendLedger(file);
+  ledger.reserve({ ...entry(4), id: "a" }, 100n);
+  ledger.reserve({ ...entry(5), id: "b" }, 100n);
+  ledger.release("a");
+  assert.equal(ledger.spentLast24h(NET), 5n);
+  ledger.attachTxTo("b", "0xbeef");
+  const saved = JSON.parse(readFileSync(file, "utf8")).entries as SpendEntry[];
+  assert.deepEqual(saved.map((e) => [e.id, e.tx]), [["b", "0xbeef"]]);
+});

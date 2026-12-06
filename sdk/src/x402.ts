@@ -1,4 +1,4 @@
-import { parseUnits, type Address } from "viem";
+import { getAddress, parseUnits, zeroAddress, type Address } from "viem";
 import type { SekishoClient } from "./client.js";
 
 export interface PaymentOptionParams {
@@ -34,6 +34,10 @@ export async function createPaymentOption(
     throw new Error("Sekisho: el precio debe ser mayor a 0");
   }
 
+  // Aunque el cliente traiga su propio getPayTo (una caché, por ejemplo): la dirección cero no tiene vault posible
+  if (getAddress(params.merchant) === zeroAddress) {
+    throw new Error("Sekisho: la dirección del vendedor no puede ser 0x0000…0000 (su vault nunca se podría crear)");
+  }
   const payTo = await sekisho.getPayTo(params.merchant);
 
   return {

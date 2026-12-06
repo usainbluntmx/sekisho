@@ -48,6 +48,8 @@ export function validate(options) {
   if (!options.dir) return "Indica la carpeta del proyecto";
   if (!/^[a-zA-Z0-9._-]+$/.test(basename(options.dir))) return "El nombre de la carpeta solo puede tener letras, números, . _ -";
   if (!options.merchant || !ADDRESS_RE.test(options.merchant)) return "--merchant debe ser una dirección 0x de 40 caracteres hex (tu wallet, que recibe el 98.5%)";
+  // La dirección cero no tiene vault posible: lo que se cobrara ahí quedaría sin salida
+  if (/^0x0{40}$/.test(options.merchant)) return "--merchant no puede ser la dirección cero (0x000…000): pon tu wallet";
   if (!NETWORKS.includes(options.network)) return `--network debe ser ${NETWORKS.join(" o ")}`;
   if (!PRICE_RE.test(options.price) || Number(options.price) <= 0) return "--price debe ser un monto en USDC mayor a 0 (máximo 6 decimales)";
   return null;

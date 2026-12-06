@@ -3,11 +3,14 @@ import {
   ContractFunctionRevertedError,
   createPublicClient,
   createWalletClient,
+  getAddress,
+  parseEventLogs,
   zeroAddress,
   type Account,
   type Address,
   type Hash,
   type PublicClient,
+  type TransactionReceipt,
 } from "viem";
 import { erc20Abi, splitVaultAbi, splitVaultFactoryAbi } from "./abi.js";
 import { NETWORKS, type NetworkConfig, type SekishoNetwork } from "./chains.js";
@@ -18,6 +21,8 @@ export interface SekishoClientOptions {
   network?: SekishoNetwork;
   /** RPC propia (o lista). Las públicas de la red quedan como respaldo. */
   rpcUrl?: string | readonly string[];
+  /** false: solo las RPC de `rpcUrl`, sin las públicas de respaldo. Por defecto true. */
+  publicFallback?: boolean;
   /** Necesaria solo para escribir (createVault, distribute, rotación). */
   account?: Account;
 }
@@ -49,6 +54,16 @@ export interface PendingSplit {
   merchantAmount: bigint;
 }
 
+/** Un reparto ya confirmado en la cadena, con los montos del evento `Distributed` (no de una lectura previa). */
+export interface DistributionReceipt {
+  hash: Hash;
+  vault: Address;
+  token: Address;
+  total: bigint;
+  fee: bigint;
+  merchantAmount: bigint;
+}
+
 export interface SekishoClient {
   network: SekishoNetwork;
   config: NetworkConfig;
@@ -67,8 +82,13 @@ export interface SekishoClient {
   createVault(merchant: Address): Promise<{ hash: Hash; vault: Address }>;
   /** Lo que se repartiría ahora mismo para el vendedor. */
   pending(merchant: Address, token?: Address): Promise<PendingSplit>;
-  /** Reparte el saldo del vault (lo crea primero si hace falta). Requiere `account`. */
+  /**
+   * Reparte el saldo del vault (lo crea primero si hace falta). Requiere `account`.
+   * Lanza si la transacción revierte (por ejemplo, otro proceso repartió primero).
+   */
   distribute(merchant: Address, token?: Address): Promise<Hash>;
+  /** Igual que distribute(), pero devuelve los montos que de verdad se repartieron (evento `Distributed`). */
+  distributeWithReceipt(merchant: Address, token?: Address): Promise<DistributionReceipt>;
   /** Rotación, paso 1: el vendedor actual (`account`) propone su nueva dirección. address(0) cancela. */
   proposeMerchant(newMerchant: Address): Promise<Hash>;
   /** Rotación, paso 2: la nueva dirección (`account`) acepta el vault. Lo pendiente se reparte antes al vendedor anterior. */
@@ -87,6 +107,14 @@ function isMerchantRetired(error: unknown): boolean {
   );
 }
 
+/** La dirección cero no tiene vault posible (createVault la rechaza): cobrarle dejaría el USDC sin salida. */
+function requireMerchant(merchant: Address): Address {
+  if (getAddress(merchant) === zeroAddress) {
+    throw new Error("Sekisho: la dirección del vendedor no puede ser 0x0000…0000 (su vault nunca se podría crear)");
+  }
+  return merchant;
+}
+
 export function createSekishoClient(options: SekishoClientOptions = {}): SekishoClient {
   const network = options.network ?? "avalancheFuji";
   const config = NETWORKS[network];
@@ -96,7 +124,7 @@ export function createSekishoClient(options: SekishoClientOptions = {}): Sekisho
   }
   const factory = config.factory;
 
-  const transport = createSekishoTransport(config, options.rpcUrl);
+  const transport = createSekishoTransport(config, options.rpcUrl, { publicFallback: options.publicFallback });
   const publicClient = createPublicClient({ chain: config.chain, transport }) as PublicClient;
   const walletClient = options.account
     ? createWalletClient({ chain: config.chain, transport, account: options.account })
@@ -122,6 +150,18 @@ export function createSekishoClient(options: SekishoClientOptions = {}): Sekisho
     return wallet.writeContract({ ...call, gas });
   }
 
+  /**
+   * Espera el recibo y exige que la transacción haya tenido éxito: viem devuelve el recibo de una
+   * transacción revertida sin lanzar, y un hash minado no prueba que el reparto o la rotación ocurrió.
+   */
+  async function confirm(hash: Hash): Promise<TransactionReceipt> {
+    const receipt = await publicClient.waitForTransactionReceipt({ hash });
+    if (receipt.status !== "success") {
+      throw new Error(`Sekisho: la transacción ${hash} revirtió en la cadena (no se aplicó)`);
+    }
+    return receipt;
+  }
+
   async function getFeeChange(): Promise<FeeChange | null> {
     const [feeBps, effectiveAt] = await publicClient.readContract({
       address: factory,
@@ -141,6 +181,7 @@ export function createSekishoClient(options: SekishoClientOptions = {}): Sekisho
   }
 
   async function getPayTo(merchant: Address): Promise<Address> {
+    requireMerchant(merchant);
     try {
       return await publicClient.readContract({
         address: factory,
@@ -169,17 +210,19 @@ export function createSekishoClient(options: SekishoClientOptions = {}): Sekisho
   }
 
   async function createVault(merchant: Address): Promise<{ hash: Hash; vault: Address }> {
+    requireMerchant(merchant);
     const hash = await write({
       address: factory,
       abi: splitVaultFactoryAbi,
       functionName: "createVault",
       args: [merchant],
     });
-    await publicClient.waitForTransactionReceipt({ hash });
+    await confirm(hash);
     return { hash, vault: await getPayTo(merchant) };
   }
 
   async function pending(merchant: Address, token: Address = config.usdc): Promise<PendingSplit> {
+    requireMerchant(merchant);
     const vault = await getPayTo(merchant);
     if (!(await isVaultDeployed(merchant))) {
       // El vault aún no existe, pero su dirección ya puede tener pagos: se calcula el reparto
@@ -200,8 +243,9 @@ export function createSekishoClient(options: SekishoClientOptions = {}): Sekisho
     return { vault, deployed: true, total, fee, merchantAmount };
   }
 
-  async function distribute(merchant: Address, token: Address = config.usdc): Promise<Hash> {
+  async function distributeWithReceipt(merchant: Address, token: Address = config.usdc): Promise<DistributionReceipt> {
     requireWallet();
+    requireMerchant(merchant);
     if (!(await isVaultDeployed(merchant))) {
       await createVault(merchant);
     }
@@ -212,8 +256,17 @@ export function createSekishoClient(options: SekishoClientOptions = {}): Sekisho
       functionName: "distribute",
       args: [token],
     });
-    await publicClient.waitForTransactionReceipt({ hash });
-    return hash;
+    const receipt = await confirm(hash);
+    // Los montos salen del evento que emitió ESTE vault para ESTE token
+    const event = parseEventLogs({ abi: splitVaultAbi, eventName: "Distributed", logs: receipt.logs }).find(
+      (log) => getAddress(log.address) === getAddress(vault) && getAddress(log.args.token) === getAddress(token)
+    );
+    if (!event) throw new Error(`Sekisho: la transacción ${hash} no emitió Distributed del vault ${vault}`);
+    return { hash, vault, token, total: event.args.total, fee: event.args.fee, merchantAmount: event.args.merchantAmount };
+  }
+
+  async function distribute(merchant: Address, token: Address = config.usdc): Promise<Hash> {
+    return (await distributeWithReceipt(merchant, token)).hash;
   }
 
   async function proposeMerchant(newMerchant: Address): Promise<Hash> {
@@ -233,13 +286,13 @@ export function createSekishoClient(options: SekishoClientOptions = {}): Sekisho
       functionName: "proposeMerchant",
       args: [newMerchant],
     });
-    await publicClient.waitForTransactionReceipt({ hash });
+    await confirm(hash);
     return hash;
   }
 
   async function acceptMerchant(vault: Address): Promise<Hash> {
     const hash = await write({ address: vault, abi: splitVaultAbi, functionName: "acceptMerchant", args: [] });
-    await publicClient.waitForTransactionReceipt({ hash });
+    await confirm(hash);
     return hash;
   }
 
@@ -258,6 +311,7 @@ export function createSekishoClient(options: SekishoClientOptions = {}): Sekisho
     createVault,
     pending,
     distribute,
+    distributeWithReceipt,
     proposeMerchant,
     acceptMerchant,
     pendingMerchant,

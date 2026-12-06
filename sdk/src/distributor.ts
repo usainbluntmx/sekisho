@@ -138,6 +138,8 @@ export function createSekishoDistributor(options: SekishoDistributorOptions): Se
   const firstPendingAt = new Map<Address, number>();
   let running = false;
   let rerun = false;
+  // Un check({ force: true }) pedido durante otra revisión se repite forzado al terminar
+  let rerunForce = false;
   let timer: ReturnType<typeof setInterval> | undefined;
 
   function notePayment(merchant: Address, at: Date = new Date()): void {
@@ -154,6 +156,7 @@ export function createSekishoDistributor(options: SekishoDistributorOptions): Se
   async function check({ force = false }: { force?: boolean } = {}): Promise<DistributionResult[]> {
     if (running) {
       rerun = true;
+      rerunForce ||= force;
       return [];
     }
     running = true;
@@ -196,13 +199,24 @@ export function createSekishoDistributor(options: SekishoDistributorOptions): Se
           const result: DistributionResult = { merchant, decision, pending: formatUnits(pending.total, 6) };
 
           if (decision.distribute) {
-            const tx = await sekisho.distribute(merchant);
+            // Lanza si la transacción revierte; los montos son los del evento Distributed, no los de la
+            // lectura previa (entre la lectura y el reparto pudo entrar otro pago)
+            const split = sekisho.distributeWithReceipt
+              ? await sekisho.distributeWithReceipt(merchant)
+              : { hash: await sekisho.distribute(merchant), total: pending.total, fee: pending.fee };
+            const tx = split.hash;
             firstPendingAt.delete(merchant);
             result.tx = tx;
+            result.pending = formatUnits(split.total, 6);
             log(
               `[sekisho] Reparto de ${result.pending} USDC de ${merchant} (${decision.reason}) → ${sekisho.config.explorer}/tx/${tx}`
             );
-            await options.onDistributed?.({ merchant, tx, total: pending.total, fee: pending.fee, reason: decision.reason });
+            // El reparto ya ocurrió: un error del callback se reporta aparte y no lo marca como fallido
+            try {
+              await options.onDistributed?.({ merchant, tx, total: split.total, fee: split.fee, reason: decision.reason });
+            } catch (error) {
+              onError(error, merchant);
+            }
           }
           results.push(result);
         } catch (error) {
@@ -219,8 +233,10 @@ export function createSekishoDistributor(options: SekishoDistributorOptions): Se
     } finally {
       running = false;
       if (rerun) {
+        const forced = rerunForce;
         rerun = false;
-        void check().catch((error) => onError(error));
+        rerunForce = false;
+        void check({ force: forced }).catch((error) => onError(error));
       }
     }
   }

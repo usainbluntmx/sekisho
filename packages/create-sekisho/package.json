@@ -1,6 +1,6 @@
 {
   "name": "@zero-two-labs/create-sekisho",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Start charging USDC per API call with x402 on Avalanche in 5 minutes (Sekisho)",
   "type": "module",
   "bin": {
@@ -10,6 +10,7 @@
     "index.mjs",
     "template",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {

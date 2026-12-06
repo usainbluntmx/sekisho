@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { nonceManager } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   createSekishoClient,
@@ -10,7 +11,8 @@ import {
 } from "../src/index.js";
 import { MERCHANT, network, policyFromEnv, requireKey } from "./env.js";
 
-const account = privateKeyToAccount(requireKey("FACILITATOR_PRIVATE_KEY"));
+// nonceManager: liquidaciones y repartos salen de la misma llave sin pisarse el nonce
+const account = privateKeyToAccount(requireKey("FACILITATOR_PRIVATE_KEY"), { nonceManager });
 
 const sekisho = createSekishoClient({ network, account });
 const facilitator = createSekishoFacilitator({ account, network });

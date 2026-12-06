@@ -3,7 +3,7 @@
 A local MCP server that lets **OpenCode, Claude Code, Codex or any MCP client** use paid MCP tools. It connects to a remote MCP server that charges per call with [x402](https://x402.org) (USDC on Avalanche), shows its tools to your agent, and pays the paid ones from your wallet, never above your caps.
 
 - **Per-call cap** (`SEKISHO_MAX_PER_CALL`, default 0.01 USDC): a tool that costs more is refused, nothing is signed.
-- **24-hour cap** (`SEKISHO_MAX_PER_DAY`, default 0.10 USDC): kept in a file on disk, so it holds across restarts and sessions.
+- **24-hour cap** (`SEKISHO_MAX_PER_DAY`, default 0.10 USDC): kept in a file on disk, so it holds across restarts and sessions. It counts exactly what is signed: the payment the x402 client picked (USDC on your network, a positive amount), not the first option a server lists, so a server that offers a cheap decoy token first cannot slip past it.
 - **The key never goes in your editor config.** It is read from a private file (`chmod 600`); the proxy refuses a file other users can read.
 - **Prices in tool descriptions.** After the first call the agent sees what each tool costs (and whether it is above your cap), so it can decide before paying again.
 - Extra free tool `sekisho_wallet`: payer address, network, caps and what was spent in the last 24 h.
@@ -56,6 +56,6 @@ Other clients: register a local (stdio) MCP server that runs `npx -y @zero-two-l
 | `SEKISHO_PAYER_KEY_FILE` | `~/.config/sekisho/payer.key` | Private key file (`0x` + 64 hex, mode 600) |
 | `SEKISHO_LEDGER_FILE` | `~/.config/sekisho/spend.json` | Spend log used for the 24 h cap. Several proxies can share it (for example OpenCode and Claude Code with the same wallet): checking the cap and recording a payment happen under a file lock (`spend.json.lock`), so together they never go over the cap. If the lock stays busy for 5 s, the call is refused and nothing is paid |
 
-Agents call paid tools on their own initiative, not only when you ask: keep the caps low. A signed payment counts toward the cap even if the server then fails to settle it. Logs go to stderr; stdout is the MCP protocol.
+Agents call paid tools on their own initiative, not only when you ask: keep the caps low. A signed payment counts toward the cap even if the server then fails to settle it; a payment that was never signed (your wallet refused, for example) gives its reservation back. A spend log with entries that cannot be read (a negative amount, a bad date) is refused rather than taken as zero. Logs go to stderr; stdout is the MCP protocol.
 
 MIT · [Sekisho](https://sekisho.zerotwolabs.xyz) by Zero Two Labs

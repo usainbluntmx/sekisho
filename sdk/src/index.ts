@@ -5,10 +5,11 @@ export {
   type SekishoConfig,
   type FeeChange,
   type PendingSplit,
+  type DistributionReceipt,
 } from "./client.js";
 export { NETWORKS, type NetworkConfig, type SekishoNetwork } from "./chains.js";
-export { createSekishoTransport } from "./transport.js";
-export { settlementGasLimit, SETTLEMENT_GAS_CAP } from "./gas.js";
+export { createSekishoTransport, type SekishoTransportOptions } from "./transport.js";
+export { settlementGasLimit, strictSettlementGasLimit, SETTLEMENT_GAS_CAP } from "./gas.js";
 export {
   createPaymentOption,
   type PaymentOptionParams,

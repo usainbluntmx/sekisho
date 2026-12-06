@@ -59,6 +59,16 @@ describe("createSekishoTransport", () => {
     expect(urls).toEqual(["https://my.rpc", FUJI.rpcUrls[1], FUJI.rpcUrls[0]]);
   });
 
+  it("publicFallback: false uses only the given RPCs, and ignores empty strings (0.5.3)", () => {
+    const urlsOf = (t: ReturnType<typeof createSekishoTransport>) =>
+      (t({ chain: FUJI.chain }) as unknown as { value: { transports: { value: { url: string } }[] } }).value.transports.map(
+        (x) => x.value.url
+      );
+    expect(urlsOf(createSekishoTransport(FUJI, "http://127.0.0.1:8545", { publicFallback: false }))).toEqual(["http://127.0.0.1:8545"]);
+    expect(urlsOf(createSekishoTransport(FUJI, ["", "  "]))).toEqual([...FUJI.rpcUrls]);
+    expect(() => createSekishoTransport(FUJI, "", { publicFallback: false })).toThrow(/rpcUrl/);
+  });
+
   it("falls back to the next RPC when the first one answers 403", async () => {
     const client = createPublicClient({
       chain: FUJI.chain,

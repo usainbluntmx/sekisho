@@ -16,7 +16,7 @@ import {
 } from "viem";
 import { NETWORKS, type SekishoNetwork } from "./chains.js";
 import { createSekishoTransport } from "./transport.js";
-import { settlementGasLimit } from "./gas.js";
+import { SETTLEMENT_GAS_CAP, strictSettlementGasLimit } from "./gas.js";
 
 export interface SekishoFacilitatorOptions {
   /** Wallet que envía las transacciones de liquidación (paga el gas en AVAX). */
@@ -24,6 +24,8 @@ export interface SekishoFacilitatorOptions {
   network?: SekishoNetwork;
   /** RPC propia (o lista). Las públicas de la red quedan como respaldo. */
   rpcUrl?: string | readonly string[];
+  /** false: solo las RPC de `rpcUrl`, sin las públicas de respaldo. Por defecto true. */
+  publicFallback?: boolean;
 }
 
 type SettlementClient = WalletClient<Transport, Chain, Account> & PublicActions<Transport, Chain, Account>;
@@ -37,19 +39,26 @@ interface ContractWrite {
   dataSuffix?: Hex;
 }
 
-/** writeContract con gas estimado y acotado (el que usa el facilitator para liquidar). */
+/**
+ * writeContract con gas estimado y acotado (el que usa el facilitator para liquidar).
+ * La transacción la arma el pago del cliente: si necesita más gas que el tope (por ejemplo una
+ * firma ERC-1271 costosa), no se envía. Un gas explícito también respeta el tope.
+ */
 export async function writeContractWithGasCap(client: SettlementClient, request: ContractWrite): Promise<Hash> {
   const call = request as any;
-  const gas = request.gas ?? settlementGasLimit(await client.estimateContractGas(call));
+  if (request.gas !== undefined && request.gas > SETTLEMENT_GAS_CAP) {
+    throw new Error(`Sekisho: gas pedido ${request.gas}, más que el tope de ${SETTLEMENT_GAS_CAP}; no se envía`);
+  }
+  const gas = request.gas ?? strictSettlementGasLimit(await client.estimateContractGas(call));
   return client.writeContract({ ...call, gas });
 }
 
-/** sendTransaction con gas estimado y acotado (despliegues ERC-6492). */
+/** sendTransaction con gas estimado y acotado (despliegues ERC-6492); por encima del tope no se envía. */
 export async function sendTransactionWithGasCap(
   client: SettlementClient,
   request: { to: Hex; data: Hex }
 ): Promise<Hash> {
-  const gas = settlementGasLimit(await client.estimateGas({ account: client.account, ...request }));
+  const gas = strictSettlementGasLimit(await client.estimateGas({ account: client.account, ...request }));
   return client.sendTransaction({ account: client.account, chain: client.chain, ...request, gas });
 }
 
@@ -70,7 +79,7 @@ export function createSekishoFacilitator(options: SekishoFacilitatorOptions): x4
   const viemClient = createWalletClient({
     account: options.account,
     chain: config.chain,
-    transport: createSekishoTransport(config, options.rpcUrl),
+    transport: createSekishoTransport(config, options.rpcUrl, { publicFallback: options.publicFallback }),
   }).extend(publicActions);
 
   type VerifyTypedDataArgs = Parameters<typeof viemClient.verifyTypedData>[0];

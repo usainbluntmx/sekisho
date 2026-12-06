@@ -24,6 +24,7 @@ test("validate rechaza datos inválidos", () => {
   const ok = { dir: "mi-api", merchant: MERCHANT, network: "avalancheFuji", price: "0.01" };
   assert.equal(validate(ok), null);
   assert.match(validate({ ...ok, merchant: "0x123" }), /--merchant/);
+  assert.match(validate({ ...ok, merchant: "0x0000000000000000000000000000000000000000" }), /dirección cero/);
   assert.match(validate({ ...ok, network: "mainnet" }), /--network/);
   assert.match(validate({ ...ok, price: "0" }), /--price/);
   assert.match(validate({ ...ok, price: "0.0000001" }), /--price/);
