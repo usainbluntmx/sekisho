@@ -20,7 +20,7 @@ What it watches is in [`watch.json`](watch.json) (public addresses, minimum bala
 | Overdue split | Pending ≥ the merchant's `splitAtUsdc`, or ≥ 0.25 USDC with the last payment more than 26 h ago |
 | Metrics stalled | The indexer is more than 900 blocks behind the chain |
 | Admin event | Fee, treasury or ownership change on the factory; any executed transaction or owner change on the Safe |
-| Service broken | A service in [`services.json`](../apps/web/public/services.json) no longer answers a `402` with the listed price, network, USDC and vault (checked without paying) |
+| Service broken | A fixed-price service in [`services.json`](../apps/web/public/services.json) (`http` or `mcp`) no longer answers a `402` with the listed price, network, USDC and vault, or an MCP store (`mcp-store`, such as Kanjō, where each order is paid to its own store's vault) is missing the tools to buy (`stores`, `menu`, `place_order`, `pay_order`), lists no store, or its first store's menu has no products priced in USDC. Everything is checked without paying, and a store is never sent an order |
 | CI failed | The last `CI` run on `main` did not succeed |
 | Kanjō: wrong network | An instance's `/status` answers with a network other than the one in `watch.json` (for example the demo and mainnet swapped domains) |
 | Kanjō: notices failing | A notice to a customer or merchant failed in the last 24 h, or one has been waiting more than `kanjoOutboxMaxMinutes` (30) |

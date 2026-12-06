@@ -4,24 +4,35 @@ import { x402Client } from "@x402/core/client";
 import { wrapMCPClientWithPayment } from "@x402/mcp";
 import { parseUnits } from "viem";
 
-/** Una entrada de apps/web/public/services.json. */
+/**
+ * Una entrada de apps/web/public/services.json.
+ * - "http" y "mcp": precio fijo por llamada, a un solo vault (priceUsdc, payTo, seller).
+ * - "mcp-store": una tienda MCP (Kanjō) donde se paga el total de cada pedido al vault de cada
+ *   tienda, así que no hay precio ni payTo fijos: pricing "per-order" y las tools de la tienda.
+ */
 export interface Service {
   id: string;
   name: string;
   description: string;
-  kind: "http" | "mcp";
+  kind: "http" | "mcp" | "mcp-store";
   method?: string;
   url: string;
   tool?: string;
+  tools?: string[];
   network: string;
   asset: string;
-  priceUsdc: string;
-  payTo: string;
-  seller: string;
+  priceUsdc?: string;
+  payTo?: string;
+  seller?: string;
+  pricing?: "per-call" | "per-order";
+  minOrderUsdc?: string;
   provider: { name: string; url: string };
   docs: string;
   tags: string[];
 }
+
+/** Lo mínimo que una tienda MCP debe ofrecer para que un agente pueda comprar. */
+export const STORE_TOOLS = ["stores", "menu", "place_order", "pay_order"];
 
 export interface Directory {
   version: number;
@@ -51,7 +62,7 @@ export function validateDirectory(dir: Directory): string[] {
     if (ids.has(s.id)) p("id repetido");
     ids.add(s.id);
     if (!s.name || !s.description) p("faltan name o description");
-    if (s.kind !== "http" && s.kind !== "mcp") p('kind debe ser "http" o "mcp"');
+    if (s.kind !== "http" && s.kind !== "mcp" && s.kind !== "mcp-store") p('kind debe ser "http", "mcp" o "mcp-store"');
     if (s.kind === "mcp" && !s.tool) p("un servicio MCP necesita tool");
     try {
       if (new URL(s.url).protocol !== "https:") p("url debe ser https");
@@ -59,8 +70,18 @@ export function validateDirectory(dir: Directory): string[] {
       p("url inválida");
     }
     if (!/^eip155:(43114|43113)$/.test(s.network ?? "")) p("network debe ser eip155:43114 o eip155:43113");
-    for (const field of ["asset", "payTo", "seller"] as const) if (!ADDRESS.test(s[field] ?? "")) p(`${field} no es una dirección`);
-    if (!/^\d+(\.\d{1,6})?$/.test(s.priceUsdc ?? "") || Number(s.priceUsdc) <= 0) p("priceUsdc inválido");
+    if (!ADDRESS.test(s.asset ?? "")) p("asset no es una dirección");
+    if (s.kind === "mcp-store") {
+      // Cada pedido se paga a su tienda: precio y vault no son fijos
+      if (s.pricing !== "per-order") p('una tienda MCP necesita pricing "per-order"');
+      const missing = STORE_TOOLS.filter((t) => !s.tools?.includes(t));
+      if (missing.length) p(`a la tienda MCP le faltan tools: ${missing.join(", ")}`);
+      if (s.minOrderUsdc !== undefined && !/^\d+(\.\d{1,6})?$/.test(s.minOrderUsdc)) p("minOrderUsdc inválido");
+      if (s.priceUsdc || s.payTo) p("una tienda MCP no lleva priceUsdc ni payTo (cada pedido va al vault de su tienda)");
+    } else {
+      for (const field of ["payTo", "seller"] as const) if (!ADDRESS.test(s[field] ?? "")) p(`${field} no es una dirección`);
+      if (!/^\d+(\.\d{1,6})?$/.test(s.priceUsdc ?? "") || Number(s.priceUsdc) <= 0) p("priceUsdc inválido");
+    }
   }
   return problems;
 }
@@ -73,8 +94,8 @@ export function checkAccepts(service: Service, accepts: Accept[] | undefined): s
   const problems: string[] = [];
   if (match.scheme !== "exact") problems.push(`scheme ${match.scheme}, se esperaba exact`);
   if (match.asset?.toLowerCase() !== service.asset.toLowerCase()) problems.push(`asset ${match.asset} ≠ ${service.asset}`);
-  if (match.payTo?.toLowerCase() !== service.payTo.toLowerCase()) problems.push(`payTo ${match.payTo} ≠ ${service.payTo}`);
-  const expected = parseUnits(service.priceUsdc, 6).toString();
+  if (match.payTo?.toLowerCase() !== service.payTo?.toLowerCase()) problems.push(`payTo ${match.payTo} ≠ ${service.payTo}`);
+  const expected = parseUnits(service.priceUsdc ?? "0", 6).toString();
   if (match.amount !== expected) problems.push(`precio ${match.amount} atómico ≠ ${expected} (${service.priceUsdc} USDC)`);
   return problems;
 }
@@ -95,6 +116,8 @@ export async function probeService(service: Service): Promise<string[]> {
     return [...problems, ...checkAccepts(service, required.accepts)];
   }
 
+  if (service.kind === "mcp-store") return probeStore(service);
+
   // MCP: la tool debe existir y responder "pago requerido" con lo prometido.
   // Un x402Client sin esquemas no puede firmar: imposible pagar por accidente.
   const client = wrapMCPClientWithPayment(new Client({ name: "sekisho-ops", version: "1" }), new x402Client(), { autoPayment: false });
@@ -105,6 +128,46 @@ export async function probeService(service: Service): Promise<string[]> {
     const required = await client.getToolPaymentRequirements(service.tool!, {});
     if (!required) return [`la tool ${service.tool} respondió sin cobrar`];
     return checkAccepts(service, required.accepts as Accept[]);
+  } finally {
+    await client.close().catch(() => {});
+  }
+}
+
+/** Texto JSON de la respuesta de una tool MCP. */
+function toolJson(result: unknown): any {
+  const content = (result as { content?: { type: string; text?: string }[] }).content ?? [];
+  const raw = content.map((c) => c.text ?? "").join("");
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Tienda MCP: sin crear pedidos ni pagar, revisa que tenga las tools para comprar, que liste al
+ * menos una tienda y que el menú de la primera traiga productos con precio en USDC.
+ */
+export async function probeStore(service: Service): Promise<string[]> {
+  const client = new Client({ name: "sekisho-ops", version: "1" });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(service.url)));
+    const { tools } = await client.listTools();
+    const names = tools.map((t) => t.name);
+    const missing = STORE_TOOLS.filter((t) => !names.includes(t));
+    if (missing.length) return [`faltan las tools ${missing.join(", ")} en ${service.url}`];
+
+    const stores = toolJson(await client.callTool({ name: "stores", arguments: {} }))?.stores;
+    if (!Array.isArray(stores)) return ["la tool stores no devolvió una lista"];
+    if (stores.length === 0) return ["no hay tiendas publicadas: un agente no encontraría nada que comprar"];
+
+    const menu = toolJson(await client.callTool({ name: "menu", arguments: { store_id: stores[0].id } }));
+    if (menu?.currency !== "USDC") return [`el menú de ${stores[0].id} no está en USDC`];
+    if (!Array.isArray(menu.products) || menu.products.length === 0) return [`la tienda ${stores[0].id} no tiene productos`];
+    if (!menu.products.every((p: { price_usdc?: unknown }) => typeof p.price_usdc === "string" && /^\d+(\.\d{1,6})?$/.test(p.price_usdc))) {
+      return [`el menú de ${stores[0].id} trae precios inválidos`];
+    }
+    return [];
   } finally {
     await client.close().catch(() => {});
   }

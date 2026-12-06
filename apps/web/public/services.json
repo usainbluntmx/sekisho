@@ -1,7 +1,7 @@
 {
-  "$comment": "Directorio de servicios que cobran con Sekisho (x402 en Avalanche). Lo verifica el monitor (ops/) cada 30 min: cada servicio debe responder un 402 con este precio, red, USDC y payTo.",
+  "$comment": "Directorio de servicios que cobran con Sekisho (x402 en Avalanche). Lo verifica el monitor (ops/) cada 30 min: los de precio fijo (http, mcp) deben responder un 402 con este precio, red, USDC y payTo; las tiendas MCP (mcp-store, se paga el total de cada pedido al vault de su tienda) deben tener sus tools, al menos una tienda y un menú con precios en USDC.",
   "version": 1,
-  "updated": "2026-11-05",
+  "updated": "2026-12-05",
   "services": [
     {
       "id": "avalanche-snapshot-http",
@@ -34,6 +34,21 @@
       "provider": { "name": "Zero Two Labs", "url": "https://zerotwolabs.xyz" },
       "docs": "https://github.com/usainbluntmx/sekisho/tree/main/packages/sekisho-mcp",
       "tags": ["avalanche", "blockchain-data", "mcp", "demo"]
+    },
+    {
+      "id": "kanjo-stores-mcp",
+      "name": "Kanjō stores (MCP)",
+      "description": "Shops and services from Latin American merchants. Browse stores and menus for free, place an order, then pay its exact total in USDC. Each order is paid straight to that store's own SplitVault.",
+      "kind": "mcp-store",
+      "url": "https://kanjo.zerotwolabs.xyz/mcp",
+      "tools": ["stores", "menu", "place_order", "order_status", "pay_order"],
+      "network": "eip155:43114",
+      "asset": "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E",
+      "pricing": "per-order",
+      "minOrderUsdc": "0.50",
+      "provider": { "name": "Zero Two Labs", "url": "https://zerotwolabs.xyz" },
+      "docs": "https://github.com/usainbluntmx/sekisho/tree/main/apps/kanjo#buy-through-an-ai-agent-mcp",
+      "tags": ["commerce", "latam", "mcp", "kanjo"]
     }
   ]
 }

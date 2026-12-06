@@ -47,3 +47,64 @@ test("probeService lee el 402 real de un servidor HTTP sin pagar", async () => {
     server.close();
   }
 });
+
+const storeEntry = directory.services.find((s) => s.kind === "mcp-store")!;
+
+test("la tienda de Kanjō está en el directorio como mcp-store, por pedido y sin payTo fijo", () => {
+  assert.equal(storeEntry.id, "kanjo-stores-mcp");
+  assert.equal(storeEntry.url, "https://kanjo.zerotwolabs.xyz/mcp");
+  assert.equal(storeEntry.network, "eip155:43114");
+  assert.equal(storeEntry.pricing, "per-order");
+  assert.equal(storeEntry.payTo, undefined);
+});
+
+test("el validador de tiendas MCP pide pricing por pedido, sus tools y nada de precio fijo", () => {
+  const bad = structuredClone(directory);
+  const i = bad.services.findIndex((s) => s.kind === "mcp-store");
+  bad.services[i] = { ...bad.services[i], pricing: "per-call", tools: ["stores", "menu"], priceUsdc: "1", minOrderUsdc: "medio" };
+  const problems = validateDirectory(bad).join(" | ");
+  assert.match(problems, /pricing "per-order"/);
+  assert.match(problems, /le faltan tools: place_order, pay_order/);
+  assert.match(problems, /no lleva priceUsdc ni payTo/);
+  assert.match(problems, /minOrderUsdc inválido/);
+});
+
+test("probeStore revisa una tienda MCP real sin crear pedidos ni pagar", async () => {
+  const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
+  const { StreamableHTTPServerTransport } = await import("@modelcontextprotocol/sdk/server/streamableHttp.js");
+  const { z } = await import("zod");
+  let products: unknown[] = [{ id: 1, name: "Café", price_usdc: "1.50" }];
+  let stores = [{ id: "cafe", name: "Café" }];
+  const called: string[] = [];
+  const json = (v: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(v) }] });
+  const build = () => {
+    const server = new McpServer({ name: "tienda-falsa", version: "1" });
+    server.tool("stores", "", {}, async () => (called.push("stores"), json({ stores })));
+    server.tool("menu", "", { store_id: z.string() }, async () => (called.push("menu"), json({ currency: "USDC", products })));
+    server.tool("place_order", "", {}, async () => (called.push("place_order"), json({})));
+    server.tool("pay_order", "", {}, async () => (called.push("pay_order"), json({})));
+    return server;
+  };
+  const http = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : undefined;
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    await build().connect(transport);
+    await transport.handleRequest(req, res, body);
+  });
+  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+  const local: Service = { ...storeEntry, url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp` };
+  try {
+    assert.deepEqual(await probeService(local), []);
+    assert.ok(!called.includes("place_order") && !called.includes("pay_order"), "nunca crea pedidos ni paga");
+    products = [{ id: 1, name: "Café", price_usdc: "gratis" }];
+    assert.match((await probeService(local)).join(), /precios inválidos/);
+    products = [];
+    assert.match((await probeService(local)).join(), /no tiene productos/);
+    stores = [];
+    assert.match((await probeService(local)).join(), /no hay tiendas publicadas/);
+  } finally {
+    http.close();
+  }
+});

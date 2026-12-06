@@ -181,7 +181,7 @@ The admin can also use `/pendientes` (stores and wallet changes waiting), `/tien
 
 ## Buy through an AI agent (MCP)
 
-With `MCP_CHANNEL=on`, Kanjō serves an MCP endpoint at `/mcp` (Streamable HTTP). Any agent can buy from any store in the instance:
+With `MCP_CHANNEL=on`, Kanjō serves an MCP endpoint at `/mcp` (Streamable HTTP). Any agent can buy from any store in the instance. The mainnet endpoint, `https://kanjo.zerotwolabs.xyz/mcp`, is listed in the [Sekisho services directory](https://sekisho.zerotwolabs.xyz/services/#kanjo-stores-mcp) as an `mcp-store` paid per order, and the ops monitor checks every 30 minutes, without ordering or paying, that it still lists stores with products priced in USDC.
 
 | Tool | Cost | What it does |
 | --- | --- | --- |

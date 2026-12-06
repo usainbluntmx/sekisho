@@ -22,6 +22,23 @@ const pay = wrapFetchWithPayment(fetch, client);
 const res = await pay("${url}");
 console.log(await res.json());`;
 
+const storeSnippet = (url: string) => `{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "kanjo": {
+      "type": "local",
+      "command": ["npx", "-y", "@zero-two-labs/sekisho-mcp"],
+      "environment": {
+        "SEKISHO_MCP_URL": "${url}",
+        "SEKISHO_NETWORK": "avalanche",
+        "SEKISHO_MAX_PER_CALL": "10",
+        "SEKISHO_MAX_PER_DAY": "25"
+      },
+      "timeout": 60000
+    }
+  }
+}`;
+
 const mcpSnippet = (url: string, price: string) => `{
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
@@ -69,9 +86,10 @@ const mcpSnippet = (url: string, price: string) => `{
             <p class="eyebrow">Directory · {directory.services.length} services</p>
             <h1 class="h2">What agents can buy with Sekisho</h1>
             <p class="lead">
-              Every service here is paid per call with x402 in USDC, and the money lands in the seller's SplitVault.
-              Our monitor requests each one every 30 minutes, without paying, and checks that it still asks for the price,
-              network and vault listed here. Machine-readable at <a href="/services.json">/services.json</a>.
+              Every service here is paid with x402 in USDC, per call or per order, and the money lands in the seller's
+              SplitVault. Our monitor checks each one every 30 minutes without paying: fixed-price services must still ask
+              for the price, network and vault listed here, and stores must still list products priced in USDC.
+              Machine-readable at <a href="/services.json">/services.json</a>.
             </p>
           </div>
         </div>
@@ -83,30 +101,50 @@ const mcpSnippet = (url: string, price: string) => `{
                 <h2 class="svc__name">{s.name}</h2>
                 <p class="svc__desc">{s.description}</p>
               </div>
-              <div class="svc__price">
-                <span class="svc__amount">{s.priceUsdc}</span>
-                <span class="svc__unit">USDC / call</span>
-              </div>
+              {s.kind === "mcp-store" ? (
+                <div class="svc__price">
+                  <span class="svc__amount svc__amount--sm">Per order</span>
+                  <span class="svc__unit">exact total · min {s.minOrderUsdc} USDC</span>
+                </div>
+              ) : (
+                <div class="svc__price">
+                  <span class="svc__amount">{s.priceUsdc}</span>
+                  <span class="svc__unit">USDC / call</span>
+                </div>
+              )}
             </div>
 
             <dl class="svc__facts">
-              <div><dt>Type</dt><dd>{s.kind === "mcp" ? `MCP tool · ${s.tool}` : `HTTP ${s.method ?? "GET"}`}</dd></div>
+              <div><dt>Type</dt><dd>{s.kind === "mcp-store" ? `MCP store · ${s.tools?.join(", ")}` : s.kind === "mcp" ? `MCP tool · ${s.tool}` : `HTTP ${s.method ?? "GET"}`}</dd></div>
               <div><dt>Endpoint</dt><dd class="mono">{s.url}</dd></div>
               <div><dt>Network</dt><dd>{NETWORK[s.network as keyof typeof NETWORK]}</dd></div>
               <div>
                 <dt>Pays to (vault)</dt>
-                <dd><a class="mono" href={`${EXPLORER[s.network as keyof typeof EXPLORER]}/address/${s.payTo}`}>{short(s.payTo)}</a></dd>
+                <dd>
+                  {s.payTo ? (
+                    <a class="mono" href={`${EXPLORER[s.network as keyof typeof EXPLORER]}/address/${s.payTo}`}>{short(s.payTo)}</a>
+                  ) : (
+                    "Each store's own vault"
+                  )}
+                </dd>
               </div>
               <div><dt>Provider</dt><dd><a href={s.provider.url}>{s.provider.name}</a> · <a href={s.docs}>docs</a></dd></div>
             </dl>
 
             <div class="code-window">
               <div class="code-window__bar">
-                <span>{s.kind === "mcp" ? "opencode.json" : "pay.ts"}</span>
-                <span>{s.kind === "mcp" ? "OpenCode · any MCP client" : "Any x402 client"}</span>
+                <span>{s.kind === "http" ? "pay.ts" : "opencode.json"}</span>
+                <span>{s.kind === "http" ? "Any x402 client" : "OpenCode · any MCP client"}</span>
               </div>
-              <pre><code>{s.kind === "mcp" ? mcpSnippet(s.url, s.priceUsdc) : httpSnippet(s.url)}</code></pre>
+              <pre><code>{s.kind === "mcp-store" ? storeSnippet(s.url) : s.kind === "mcp" ? mcpSnippet(s.url, s.priceUsdc ?? "") : httpSnippet(s.url)}</code></pre>
             </div>
+            {s.kind === "mcp-store" && (
+              <p class="svc__note">
+                Ask your agent to list the stores, show a menu and place an order; it pays with <code>pay_order</code> and the
+                total is checked against your caps first. Put the payer key in <code>~/.config/sekisho/payer.key</code>
+                (<code>chmod 600</code>), never in the config.
+              </p>
+            )}
             {s.kind === "mcp" && (
               <p class="svc__note">
                 Put the payer key in <code>~/.config/sekisho/payer.key</code> (<code>chmod 600</code>), never in the config.{" "}
@@ -148,6 +186,7 @@ const mcpSnippet = (url: string, price: string) => `{
   .svc__desc { margin: 8px 0 0; color: var(--text-2); line-height: 1.6; max-width: 720px; }
   .svc__price { display: flex; flex-direction: column; align-items: flex-end; flex: none; }
   .svc__amount { font-size: 32px; font-weight: 700; color: var(--shu); line-height: 1; }
+  .svc__amount--sm { font-size: 22px; }
   .svc__unit { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 6px; }
   .svc__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 24px; margin: 0; }
   .svc__facts dt { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
