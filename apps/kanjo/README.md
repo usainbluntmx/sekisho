@@ -11,7 +11,7 @@ Customer ──message──▶ Kanjō agent (Claude) ──tools──▶ catal
                               │
                               └─▶ payment link  /pay/<order>?t=<token>
                                         │
-Customer's wallet signs EIP-3009 (no gas) ─▶ POST /api/pay (x402)
+Customer's wallet signs EIP-3009 (no gas) ─▶ GET /api/pay (x402)
                                         │
                      Kanjō operator settles USDC ─▶ store's SplitVault ─▶ order paid, store and customer notified
                                         │
@@ -19,8 +19,8 @@ Customer's wallet signs EIP-3009 (no gas) ─▶ POST /api/pay (x402)
 ```
 
 - **Agent:** Claude through the Anthropic API, with three tools: `catalog_list`, `order_create` and `order_status`. Products, prices and stock come from the store database through those tools.
-- **Payment link:** each order gets a random 128-bit token. Without it, `/pay/<order>` returns the "order not found" page (404). The page uses the order's own store. `npm test` requests it over HTTP, CI runs all 14 test suites, and the [monitor](../../ops/README.md) checks in production that the route still answers.
-- **Checkout:** a page that asks the customer's wallet for one EIP-3009 signature. The operator key submits it and pays the gas; the customer only needs USDC.
+- **Payment link:** each order gets a random 128-bit token. Without it, `/pay/<order>` returns the "order not found" page (404). The page uses the order's own store. `npm test` requests it over HTTP, CI runs all 15 test suites, and the [monitor](../../ops/README.md) checks in production that the route still answers.
+- **Checkout:** a page that asks the customer's wallet for one EIP-3009 signature. The operator key submits it and pays the gas; the customer only needs USDC. Only published stores charge: an order from a draft (`/probar`) or from a store taken down with `/baja` shows "store in testing" and cannot be paid.
 - **Split:** USDC lands in the store's SplitVault. The [SDK distributor](../../sdk/README.md) splits in batches (≥ 5 USDC, or after 24 h once at least 0.25 USDC is pending), so gas stays below the fee. Right after a payment only the vault that was paid is checked; the periodic check covers all of them.
 
 ## Stores
@@ -139,7 +139,13 @@ Every store charges in **USDC**; the store's currency is only for typing prices 
   - no double charges: a settlement lock per order and one row per transaction;
   - an inbox that survives restarts: no message is answered twice, and pending ones are picked up again after a crash;
   - an outbox with retries for notifications;
-  - rate limits per IP and a 64 KB body limit.
+  - rate limits per IP and a 64 KB body limit;
+  - only published stores charge, checked when quoting and again right before settling;
+  - the pre-settlement check fails closed: x402 only stops a settlement when a hook returns an explicit abort (a hook that throws is logged and the payment goes ahead), so with no order context or on any error (a locked database, for example) Kanjō aborts and nothing is charged;
+  - payment, wallet and voice pages show text only, never HTML built from data: a product name (written by the merchant) in an error message cannot run as code. They send a Content-Security-Policy (only Kanjō's own scripts on the payment and wallet pages, no framing), `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, because their URLs carry tokens. The voice page only turns Kanjō's own payment links into links;
+  - non-canonical paths answer 404 before anything else: x402 matches its paid route ignoring case, repeated or trailing slashes and percent escapes (`/API/PAY`, `/api/pay/`, `//api/pay`), while the token check and the per-IP limit are mounted on the exact `/api/pay`;
+  - the operator account uses viem's `nonceManager`: settlements of different orders, the splitter and wallet changes send from the same key without two transactions taking the same nonce;
+  - SQLite waits up to 5 s for a lock (`busy_timeout`) instead of failing at once when a script run from the container's console is writing.
 
 ## Telegram
 
@@ -164,7 +170,7 @@ With `MERCHANT_ONBOARDING=on`, a shop owner creates their store from the chat, w
 
 1. `/vender` (or the link `https://t.me/<bot>?start=vender`) asks, one at a time: the name; the business type, picked from suggestions or written in the merchant's own words ("diseño web"); the currency for prices (only those with a rate in `FX_RATES`, by number, code or name); how customers get their order (pickup, delivery, both, online or digital, or arranged after payment); the address or delivery area only when that option needs one; the hours; the prep or delivery time, in minutes, hours or days ("20 min", "2 horas", "3 días"); and the wallet. For the wallet, the bot sends a single-use link (`/wallet/<token>`, valid for 30 minutes; `/wallet` sends a new one). The owner opens it in their wallet's browser and signs a message (EIP-191 `personal_sign`) that names the store, the owner and the link. Signing is not a transaction: it moves no funds and costs no gas. The address saved is the one that signed, so it is proven to be theirs, and an exchange deposit address, which cannot sign, is left out. Contract wallets such as a Safe are checked on-chain (ERC-1271).
 2. **Products** go in one message, one per line: `Nombre, precio en <su moneda>, unidad, existencias | descripción` (symbols such as `$`, `R$` or `S/` are cleaned up). The unit is optional: `kg` (by the kilo) or `pieza`, `servicio`, `hora`, `sesión`, `paquete`, `día`, `mes`, `persona`. Stock is optional too: a number, or *sin límite*; a service unit (hora, sesión…) with no stock never runs out, and anything else gets the default stock. Everything after `|` is the description, commas included. The preview shows each price in USDC with its unit and the price in the store's currency read back (so a mistyped "1,200" is obvious), warns about products priced below the minimum order (`MIN_ORDER_USDC`), and nothing is saved until the owner answers *sí*.
-3. The store is created as a **draft**. Customers and AI agents cannot see it, but its owner can: `/probar` lets them chat with it as a customer.
+3. The store is created as a **draft**. Customers and AI agents cannot see it, but its owner can: `/probar` lets them chat with it as a customer. Orders placed while testing get a payment link, but it cannot be paid: the page says the store is still in testing and shows no pay button, and both the checkout and MCP `pay_order` refuse it, so a link shared before approval never charges anyone. Approval is what lets a store charge, and the same check runs again right before each settlement (a store taken down with `/baja` stops charging too).
 4. `/enviar` first shows what the merchant agrees to: customers pay in USDC on Avalanche straight to a vault in their name (Kanjō never holds their money), the contract sends them 98.5 % and 1.5 % is Sekisho's fee, converting USDC and taxes are up to them, and they handle deliveries, exchanges and refunds. `/enviar acepto` records the accepted version (`TERMS_VERSION`) and sends the store for review: the admin (`KANJO_ADMIN_ID`) gets a summary with the wallet, whether it is signed, the accepted terms and the products, and answers `/aprobar <id>` or `/rechazar <id> <reason>`. The owner is told either way, and on approval gets the store's link.
 
 **Owner mode and customer mode.** `/probar` (or opening their own store's link) puts the owner in customer mode: every reply then ends with a reminder, *"🧪 Estás viendo tu tienda como cliente · /vender para volver a tu panel"* (sent as a separate text after voice replies). Any store command from the owner's menu (`/agregar`, `/ventas`, `/perfil`…) works from customer mode too and opens the panel, instead of reaching the agent, and `/salir` there explains where they are and how to get back.
@@ -278,7 +284,7 @@ It checks that the RPC is Avalanche C-Chain (43114), that the factory's treasury
 - **Stores created from the console share one contact.** Their paid-order notices go to `MERCHANT_WA_ID`, with the store name in the message; stores created from the chat notify their owner.
 - **Merchants need their own wallet** and must sign with it once during onboarding, from the wallet's browser. Kanjō is built for people who already use crypto: converting USDC to local currency is up to each merchant.
 - **One replica.** The settlement lock and rate limits live in the process, so Kanjō runs as a single instance.
-- **Testnet only** for now: orders are paid with Fuji USDC.
+- **Two instances, one database each.** Mainnet (`kanjo.zerotwolabs.xyz`) charges real USDC; the Fuji demo (`kanjo-demo.zerotwolabs.xyz`) uses test USDC. Orders do not record their network, so never point both at the same volume.
 
 ## Ideas for later
 

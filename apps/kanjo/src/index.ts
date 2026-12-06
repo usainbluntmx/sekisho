@@ -33,7 +33,7 @@ import { expireStaleDrafts, skipsChatLimit } from "./onboarding.js";
 import { expireOrders, listStores, orderTtlMinutes } from "./store.js";
 import { isSettling } from "./settlement-guard.js";
 import { devChatSender, recoverPaidNotifications } from "./notify.js";
-import { limitBody, rateLimit, safeEqual } from "./security.js";
+import { canonicalPaths, limitBody, pageSecurityHeaders, rateLimit, safeEqual, SIGNING_PAGE_CSP, VOICE_PAGE_CSP } from "./security.js";
 import { sendWhatsAppVoiceNote, downloadWhatsAppMedia, transcribeAudio, whatsappVoiceEnabled } from "./voice.js";
 import { shouldReplyWithVoice, spokenText } from "./voice-text.js";
 import { registerVoiceWeb, VOICE_API_PATH } from "./voice-web.js";
@@ -57,6 +57,9 @@ process.on("unhandledRejection", (reason) => {
 
 const app = new Hono();
 
+// Antes que todo: rutas no canónicas → 404 (x402 normaliza la ruta de cobro y Hono no; ver security.ts)
+app.use("*", canonicalPaths(["/api/pay", MCP_PATH, VOICE_API_PATH, TELEGRAM_PATH]));
+
 // Ningún body por encima de 64 KB llega a parsearse (protege JSON.parse y validaciones con zod).
 // La excepción es el audio del canal de voz web, que tiene su propio límite.
 app.use("*", (c, next) => (c.req.path === VOICE_API_PATH ? next() : limitBody(c, next)));
@@ -71,6 +74,11 @@ app.get("/status", (c) => {
 
 // Archivos estáticos (bundle del checkout)
 app.use("/public/*", serveStatic({ root: "./" }));
+
+// Cabeceras de seguridad en las páginas HTML (pago, firma de wallet y voz)
+app.use("/pay/*", pageSecurityHeaders(SIGNING_PAGE_CSP));
+app.use("/wallet/*", pageSecurityHeaders(SIGNING_PAGE_CSP));
+app.use("/voice", pageSecurityHeaders(VOICE_PAGE_CSP));
 
 // Límites por IP (se registran antes que las rutas que protegen)
 app.use("/pay/*", rateLimit({ max: 60, windowMs: 60_000 }));

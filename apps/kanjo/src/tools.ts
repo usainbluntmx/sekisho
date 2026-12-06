@@ -21,7 +21,8 @@ function statusForAgent(order: Order): string {
   return isExpired(order) ? "expired" : order.status;
 }
 
-const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL ?? "http://localhost:3000";
+// Sin barra final: con ella el link sería //pay/…, una ruta no canónica que responde 404
+const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 
 export interface ToolContext {
   storeId: string;

@@ -25,6 +25,10 @@ import { authorizationOf, recoverSettlement, usdcAuthorizationReader, type Autho
 /** Mensaje para un pedido que venció sin pagarse (mismo texto en web, WhatsApp y MCP). */
 export const EXPIRED_MESSAGE = "Este pedido venció sin pagarse. Pide al asistente que lo arme de nuevo.";
 
+/** Mensaje para un pedido de una tienda que no está publicada (pedidos de /probar o tienda dada de baja). */
+export const UNPUBLISHED_MESSAGE =
+  "Esta tienda todavía no está publicada: sus pedidos son de prueba y no se pueden pagar.";
+
 const EXPLORER = sekisho.config.explorer;
 
 /** Cotización del pedido (monto exacto y vault de SU tienda). */
@@ -52,6 +56,8 @@ export function blockReason(orderId: string, token: string): BlockReason | null 
   if (!hasValidToken(orderId, token)) return { status: 404, error: "Pedido no encontrado." };
 
   const found = getOrder(orderId)!;
+  // Solo cobran las tiendas publicadas: la aprobación del admin es también el permiso para cobrar
+  if (getStore(found.order.store_id)?.status !== "published") return { status: 409, error: UNPUBLISHED_MESSAGE };
   if (isExpired(found.order)) return { status: 409, error: EXPIRED_MESSAGE };
   if (found.order.status !== "pending_payment") {
     return { status: 409, error: "Este pedido ya fue pagado o ya no está disponible." };
@@ -85,6 +91,36 @@ export function claimForSettlement(orderId: string, token: string): string | nul
   }
   if (!tryStartSettlement(orderId)) return "Ya hay un pago en proceso para este pedido.";
   return null;
+}
+
+export interface SettleAbort {
+  abort: true;
+  reason: string;
+}
+
+/**
+ * Hook previo a liquidar, compartido por el checkout y MCP. Falla cerrado: x402 solo detiene el
+ * cobro con un aborto explícito (si el hook lanza, registra un aviso y liquida igual), así que sin
+ * contexto o ante cualquier excepción se aborta. Llama a `claimed` cuando el candado quedó tomado.
+ */
+export function beforeSettleGuard(
+  ctx: { orderId: string; token: string } | undefined,
+  claimed: () => void,
+  claim: (orderId: string, token: string) => string | null = claimForSettlement
+): SettleAbort | undefined {
+  if (!ctx) {
+    console.error("[pago] Liquidación sin pedido asociado: se cancela");
+    return { abort: true, reason: "Pago sin pedido asociado." };
+  }
+  try {
+    const refused = claim(ctx.orderId, ctx.token);
+    if (refused) return { abort: true, reason: refused };
+    claimed();
+    return undefined;
+  } catch (error) {
+    console.error(`[pago] No se pudo revalidar el pedido ${ctx.orderId}; no se cobra:`, error);
+    return { abort: true, reason: "No pudimos validar el pedido. No se hizo ningún cargo; intenta de nuevo." };
+  }
 }
 
 function recordSafely(payment: PaymentRecord): void {

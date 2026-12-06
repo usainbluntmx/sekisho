@@ -24,7 +24,7 @@ const { enqueueOrderPaid } = await import("../notify.js");
 const wl = await import("../wallet-link.js");
 const { registerWalletRoutes } = await import("../wallet-routes.js");
 const { tryStartSettlement, endSettlement } = await import("../settlement-guard.js");
-const { blockReason } = await import("../order-payment.js");
+const { blockReason, UNPUBLISHED_MESSAGE } = await import("../order-payment.js");
 const { formatUsdc } = await import("../money.js");
 const salesSummaryFor = (id: string) => store.salesSummary(id);
 const refunds = await import("../refunds.js");
@@ -138,6 +138,9 @@ check("Otro cliente no puede entrar a la tienda", !store.setCustomerStore(CLIENT
 await say(PEPE, "/vender");
 check("/probar: el dueño sí entra, como cliente", /como si fueras un cliente/.test((await say(PEPE, "/probar"))!) && store.getCustomerStore(PEPE)?.id === draft.id);
 check("Después de /probar, sus mensajes van al agente", (await say(PEPE, "quiero medio kilo de arrachera")) === null);
+// Paso 65: un pedido de /probar no se puede cobrar (el link podría compartirse con cualquiera)
+const probe = store.createOrder(draft.id, PEPE, [{ productId: store.listProducts(draft.id)[0].id, quantity: 0.5 }]).order;
+check("Pedido de /probar en un borrador → el link no cobra (tienda no publicada)", blockReason(probe.id, probe.pay_token!)?.error === UNPUBLISHED_MESSAGE);
 {
   // Paso 62: el modo cliente se nota y se sale fácil
   const { handleMessage, TESTING_BANNER } = await import("../bot.js");
@@ -179,6 +182,10 @@ await say(PEPE, "/enviar acepto");
 check("/aprobar → publicada", /publicada/.test((await say(ADMIN, `/aprobar ${draft.id}`))!) && pepeStore().status === "published");
 check("El comerciante recibe su link de Telegram", (outbox("store-approved:")?.body ?? "").includes("https://t.me/kanjo_test_bot?start=carniceria-don-pepe") && outbox("store-approved:")?.recipient === PEPE);
 check("Publicada: aparece para clientes y agentes, y un cliente puede entrar", store.listPublishedStores().some((s) => s.id === draft.id) && store.setCustomerStore(CLIENTE, draft.id));
+check("Ya publicada, el mismo pedido sí se puede cobrar", blockReason(probe.id, probe.pay_token!) === null);
+// Se quita para no alterar los conteos de pedidos pendientes de las pruebas siguientes
+db.prepare("DELETE FROM order_items WHERE order_id = ?").run(probe.id);
+db.prepare("DELETE FROM orders WHERE id = ?").run(probe.id);
 await say(PEPE, "/vender");
 check("Una tienda publicada no se borra desde el chat", /no se puede borrar/.test((await say(PEPE, "/cancelar"))!) && Boolean(store.getStore(draft.id)));
 
@@ -326,6 +333,10 @@ console.log("─── /ventas ───");
   check("/baja → vuelve a borrador y cancela sus pedidos sin pagar", /dada de baja[\s\S]*cancelados: 1/.test(closed) && pepeStore().status === "draft" && store.getOrder(open.id)?.order.cancel_reason === "store_closed");
   check("…ya no aparece para clientes ni agentes", !store.listPublishedStores().some((x) => x.id === pepeId));
   check("…el link del pedido cancelado ya no cobra", blockReason(open.id, open.pay_token!)?.status === 409);
+  {
+    const after = store.createOrder(pepeId, PEPE, [{ productId: store.listProducts(pepeId)[0].id, quantity: 0.5 }]).order;
+    check("…y un pedido nuevo (/probar tras la baja) tampoco cobra", blockReason(after.id, after.pay_token!)?.error === UNPUBLISHED_MESSAGE);
+  }
   check("…y el comerciante recibe el motivo y cómo volver", /no surte los pedidos[\s\S]*\/enviar/.test(outbox(`store-closed:${pepeId}`)?.body ?? ""));
   check("Un pago ya firmado que se liquida después se honra igual", store.markOrderPaid(open.id, "0xtarde").updated && store.getOrder(open.id)?.order.status === "paid");
   check("Las ventas anteriores se conservan (y el pago tardío cuenta)", salesSummaryFor(pepeId).allTime.orders === before.allTime.orders + 5);

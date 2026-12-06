@@ -23,9 +23,23 @@ const explorer = root.dataset.explorer!;
 
 const button = document.getElementById("pay-button") as HTMLButtonElement;
 const statusEl = document.getElementById("status")!;
-const setStatus = (html: string) => {
-  statusEl.innerHTML = html;
+// Todo lo que se muestra es texto (textContent) o nodos armados aquí: nunca HTML. Los mensajes de
+// error del servidor pueden incluir nombres de productos que escribió el comerciante.
+type Piece = string | Node;
+const setStatus = (...pieces: Piece[]) => {
+  statusEl.replaceChildren(...pieces);
 };
+const el = (tag: string, ...children: Piece[]): HTMLElement => {
+  const node = document.createElement(tag);
+  node.append(...children);
+  return node;
+};
+const code = (text: string): HTMLElement => {
+  const node = el("code", text);
+  node.style.wordBreak = "break-all";
+  return node;
+};
+const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
 
 // ───── Sin wallet (p. ej. el navegador de WhatsApp): abrir el pedido en el navegador de una wallet ─────
 const noWallet = document.getElementById("no-wallet");
@@ -49,7 +63,7 @@ copyLink?.addEventListener("click", async () => {
     copyLink.textContent = "✓ Link copiado";
   } catch {
     // Sin permiso de portapapeles: mostrar el link para copiarlo a mano
-    setStatus(`Copia este link: <br/><code style="word-break:break-all">${link.replaceAll("<", "&lt;")}</code>`);
+    setStatus("Copia este link: ", el("br"), code(link));
   }
 });
 
@@ -107,7 +121,7 @@ button.addEventListener("click", async () => {
     // El servidor rechazó el cobro antes de liquidar (ya pagado, sin stock, pago en proceso)
     if ([404, 409, 429, 503].includes(response.status)) {
       const body = (await response.json().catch(() => ({}))) as { error?: string };
-      setStatus(`⚠️ ${body.error ?? "Este pedido ya no se puede pagar."}`);
+      setStatus(`⚠️ ${typeof body.error === "string" ? body.error : "Este pedido ya no se puede pagar."}`);
       button.disabled = false;
       return;
     }
@@ -128,10 +142,7 @@ button.addEventListener("click", async () => {
       } catch {
         // Sin encabezado legible: se queda el motivo genérico
       }
-      setStatus(
-        `⚠️ El pago fue rechazado antes de cobrarse (no se hizo ningún cargo).<br/>` +
-          `Motivo: <code style="word-break:break-all">${reason.replaceAll("<", "&lt;")}</code>`
-      );
+      setStatus("⚠️ El pago fue rechazado antes de cobrarse (no se hizo ningún cargo).", el("br"), "Motivo: ", code(String(reason)));
       button.disabled = false;
       return;
     }
@@ -140,10 +151,16 @@ button.addEventListener("click", async () => {
 
     if (response.ok && result.paymentStatus === "settled") {
       const tx = (result.header as { transaction?: string } | undefined)?.transaction;
-      setStatus(
-        `✅ <b>¡Pago confirmado!</b> Ya avisamos a la tienda.` +
-          (tx ? `<br/><a href="${explorer}/tx/${tx}" target="_blank">Ver transacción</a>` : "")
-      );
+      const pieces: Piece[] = ["✅ ", el("b", "¡Pago confirmado!"), " Le avisamos a la tienda."];
+      // El link al explorador solo con un hash válido y el explorador https que dio el servidor
+      if (tx && TX_HASH.test(tx) && explorer.startsWith("https://")) {
+        const link = el("a", "Ver transacción") as HTMLAnchorElement;
+        link.href = `${explorer}/tx/${tx}`;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        pieces.push(el("br"), link);
+      }
+      setStatus(...pieces);
       button.remove();
     } else {
       setStatus(

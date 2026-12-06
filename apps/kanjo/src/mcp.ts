@@ -39,7 +39,7 @@ const lineForAgent = (l: OrderItem) => ({
   unit_price_usdc: formatUsdc(l.unit_price_atomic),
   line_total_usdc: formatUsdc(lineTotal(l)),
 });
-import { blockReason, claimForSettlement, quoteFor, recordSettledOrder, rescueFailedSettlement, type RescueOptions } from "./order-payment.js";
+import { beforeSettleGuard, blockReason, quoteFor, recordSettledOrder, rescueFailedSettlement, type RescueOptions } from "./order-payment.js";
 import { authorizationOf } from "./settle-recovery.js";
 import { FULFILLMENT, businessName, fulfillmentLine, needsAddress, needsDeliveryArea, type StoreProfile } from "./store-profile.js";
 import type { UsdcQuoteDetails } from "./payments/usdc-sekisho.js";
@@ -113,12 +113,12 @@ export async function createKanjoMcp(options: McpOptions) {
 
   const current = new AsyncLocalStorage<{ orderId: string; token: string; ownsSettlement: boolean }>();
 
+  // Falla cerrado: sin contexto o si la revalidación lanza, no se cobra (ver beforeSettleGuard)
   resourceServer.onBeforeSettle(async () => {
     const ctx = current.getStore();
-    if (!ctx) return;
-    const refused = claimForSettlement(ctx.orderId, ctx.token);
-    if (refused) return { abort: true as const, reason: refused };
-    ctx.ownsSettlement = true;
+    return beforeSettleGuard(ctx, () => {
+      ctx!.ownsSettlement = true;
+    });
   });
 
   // La liquidación reportó error pero el cobro sí entró en la cadena: se registra igual (paso 63)

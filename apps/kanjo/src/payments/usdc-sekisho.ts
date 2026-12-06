@@ -1,4 +1,4 @@
-import { formatUnits, type Address } from "viem";
+import { formatUnits, nonceManager, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   createSekishoClient,
@@ -14,8 +14,12 @@ import { NETWORK, RPC_URL } from "../network.js";
 const operatorKey = process.env.OPERATOR_PRIVATE_KEY as `0x${string}` | undefined;
 if (!operatorKey) throw new Error("Falta OPERATOR_PRIVATE_KEY en .env");
 
-/** Wallet operadora: liquida pagos x402 y ejecuta repartos (paga gas en AVAX). */
-export const operator = privateKeyToAccount(operatorKey);
+/**
+ * Wallet operadora: liquida pagos x402 y ejecuta repartos (paga gas en AVAX).
+ * Liquidaciones de pedidos distintos, el repartidor y el cambio de wallet envían con esta misma
+ * cuenta: el nonceManager reparte los nonces para que dos envíos simultáneos no choquen.
+ */
+export const operator = privateKeyToAccount(operatorKey, { nonceManager });
 
 export const sekisho = createSekishoClient({ network: NETWORK, account: operator, rpcUrl: RPC_URL });
 

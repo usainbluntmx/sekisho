@@ -125,16 +125,47 @@ export function renderVoicePage({ store, products, voice }: { store: Store; prod
       try { localStorage.setItem("kanjo-session", session); } catch {}
     }
 
-    const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    const format = (s) =>
-      esc(s)
-        .replace(/\\*([^*\\n]+)\\*/g, "<b>$1</b>")
-        .replace(/(https?:\\/\\/[^\\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">Abrir link de pago ↗</a>');
+    // Solo texto y nodos armados aquí, nunca HTML: el agente repite textos que escribió el comerciante.
+    // Los únicos links son los de pago de este mismo sitio (los que emite el servidor), no cualquier URL.
+    const PAY_PREFIX = location.origin + "/pay/";
+    function appendFormatted(parent, text) {
+      for (const part of text.split(/(https?:\\/\\/[^\\s]+)/g)) {
+        if (/^https?:\\/\\//.test(part)) {
+          if (part.startsWith(PAY_PREFIX)) {
+            const a = document.createElement("a");
+            a.href = part;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            a.textContent = "Abrir link de pago ↗";
+            parent.appendChild(a);
+          } else {
+            parent.appendChild(document.createTextNode(part));
+          }
+          continue;
+        }
+        part.split(/\\*([^*\\n]+)\\*/g).forEach((piece, i) => {
+          if (i % 2 === 1) {
+            const b = document.createElement("b");
+            b.textContent = piece;
+            parent.appendChild(b);
+          } else if (piece) {
+            parent.appendChild(document.createTextNode(piece));
+          }
+        });
+      }
+    }
 
     function add(kind, text, tag) {
       const div = document.createElement("div");
       div.className = "msg " + kind;
-      div.innerHTML = (tag ? '<span class="tag">' + esc(tag) + "</span>" : "") + (kind === "bot" ? format(text) : esc(text));
+      if (tag) {
+        const span = document.createElement("span");
+        span.className = "tag";
+        span.textContent = tag;
+        div.appendChild(span);
+      }
+      if (kind === "bot") appendFormatted(div, text);
+      else div.appendChild(document.createTextNode(text));
       log.appendChild(div);
       log.scrollTop = log.scrollHeight;
       return div;

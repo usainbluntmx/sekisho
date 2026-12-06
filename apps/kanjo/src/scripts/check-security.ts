@@ -12,7 +12,7 @@ process.env.NOTIFY_CHANNEL = "console";
 const { Hono } = await import("hono");
 const { db, backfillPayTokens } = await import("../db.js");
 const store = await import("../store.js");
-const { limitBody, MAX_BODY_BYTES, rateLimit, safeEqual } = await import("../security.js");
+const { canonicalPath, canonicalPaths, limitBody, MAX_BODY_BYTES, pageSecurityHeaders, rateLimit, safeEqual, SIGNING_PAGE_CSP } = await import("../security.js");
 const outbox = await import("../outbox.js");
 
 let failures = 0;
@@ -103,6 +103,61 @@ console.log("─── Chat de prueba /dev/chat (BUG-017) ───");
   check("Pedir ser el admin (tg-…) → queda como dev-tg-…", devChatSender("tg-1221618666") === "dev-tg-1221618666");
   check("Un número de WhatsApp tampoco se suplanta", devChatSender("5215512345678") === "dev-5215512345678");
   check("Caracteres raros se quitan y sin from → dev-tester", devChatSender("a b/c<d>") === "dev-abcd" && devChatSender(undefined) === "dev-tester");
+}
+
+console.log("─── Paso 65: rutas canónicas (x402 normaliza /api/pay; Hono no) ───");
+{
+  const site = new Hono();
+  site.use("*", canonicalPaths(["/api/pay"]));
+  site.use("/api/pay", async (c, next) => {
+    c.header("x-guard", "1");
+    await next();
+  });
+  site.all("*", (c) => c.text("ok"));
+  const guarded = async (path: string) => {
+    const res = await site.request(path);
+    return { status: res.status, guard: res.headers.get("x-guard") };
+  };
+  check("/api/pay pasa por su guarda (token y límite)", (await guarded("/api/pay?order=A&t=x")).guard === "1");
+  for (const variant of ["/API/PAY", "/Api/Pay", "/api/pay/", "//api/pay", "/api//pay", "/api/%70ay"]) {
+    check(`${variant} → 404 antes de llegar al cobro`, (await guarded(variant)).status === 404);
+  }
+  check("Ids y tokens con mayúsculas en otras rutas siguen funcionando", (await guarded("/pay/ABC123?t=xYz")).status === 200 && (await guarded("/wallet/AbC-_9")).status === 200);
+  check("La raíz / sigue respondiendo", (await guarded("/")).status === 200);
+  check("canonicalPath: decodifica, junta barras y quita la final", canonicalPath("//api/%70ay/") === "/api/pay" && canonicalPath("/") === "/");
+}
+
+console.log("─── Paso 65: cabeceras de seguridad en las páginas de firma ───");
+{
+  const site = new Hono();
+  site.use("/pay/*", pageSecurityHeaders(SIGNING_PAGE_CSP));
+  site.get("/pay/:id", (c) => c.html("<p>pago</p>"));
+  const res = await site.request("/pay/ABC");
+  const csp = res.headers.get("content-security-policy") ?? "";
+  check("CSP: solo scripts propios y sin embeber la página", /script-src 'self'(;|$)/.test(csp) && csp.includes("frame-ancestors 'none'") && !/script-src[^;]*unsafe-inline/.test(csp));
+  check(
+    "Sin Referer, sin caché, sin iframes y sin adivinar el tipo",
+    res.headers.get("referrer-policy") === "no-referrer" &&
+      res.headers.get("cache-control") === "no-store" &&
+      res.headers.get("x-frame-options") === "DENY" &&
+      res.headers.get("x-content-type-options") === "nosniff"
+  );
+}
+
+console.log("─── Paso 65: la página de voz no arma HTML con texto del agente ───");
+{
+  const { renderVoicePage } = await import("../web/voice-page.js");
+  const { default: vm } = await import("node:vm");
+  const html = renderVoicePage({ store: { id: "t", name: "T", merchant_address: "0x0", profile: {} as never, status: "published", owner: null, contact: null }, products: [], voice: false });
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? "";
+  let parses = true;
+  try {
+    new vm.Script(script);
+  } catch {
+    parses = false;
+  }
+  check("El script en línea de /voice es JavaScript válido", script.length > 0 && parses);
+  check("Ya no usa innerHTML y solo enlaza links de pago de este sitio", !script.includes("innerHTML") && script.includes('location.origin + "/pay/"'));
 }
 
 db.close();

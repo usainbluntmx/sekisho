@@ -12,7 +12,7 @@ import { getOrder, getStore } from "./store.js";
 import { facilitator, sekisho } from "./payments/usdc-sekisho.js";
 import { renderCheckoutPage, renderNotFound } from "./web/checkout-page.js";
 import { endSettlement } from "./settlement-guard.js";
-import { blockReason, claimForSettlement, hasValidToken, quoteFor, recordSettledOrder, rescueFailedSettlement } from "./order-payment.js";
+import { beforeSettleGuard, blockReason, hasValidToken, quoteFor, recordSettledOrder, rescueFailedSettlement } from "./order-payment.js";
 import { authorizationOf } from "./settle-recovery.js";
 
 const NETWORK = `eip155:${sekisho.config.chain.id}` as const;
@@ -149,13 +149,12 @@ export function registerCheckout(app: Hono): void {
   });
 
   // A) Justo antes de liquidar: revalidar el pedido y tomar el candado
+  // Falla cerrado: sin contexto o si la revalidación lanza, no se cobra (ver beforeSettleGuard)
   resourceServer.onBeforeSettle(async () => {
     const ctx = paymentContext.getStore();
-    if (!ctx) return;
-
-    const refused = claimForSettlement(ctx.orderId, ctx.payToken);
-    if (refused) return { abort: true as const, reason: refused };
-    ctx.ownsSettlement = true;
+    return beforeSettleGuard(ctx && { orderId: ctx.orderId, token: ctx.payToken }, () => {
+      ctx!.ownsSettlement = true;
+    });
   });
 
   // B) Después de liquidar: el dinero ya se movió, así que esto nunca debe perder el registro

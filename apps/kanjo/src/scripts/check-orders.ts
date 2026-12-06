@@ -14,7 +14,7 @@ process.env.OPERATOR_PRIVATE_KEY ??= generatePrivateKey();
 const { db } = await import("../db.js");
 const store = await import("../store.js");
 const units = await import("../units.js");
-const { blockReason, EXPIRED_MESSAGE } = await import("../order-payment.js");
+const { beforeSettleGuard, blockReason, EXPIRED_MESSAGE } = await import("../order-payment.js");
 const { executeTool } = await import("../tools.js");
 const { normalizeItems, normalizeUnit } = await import("../catalog-normalize.js");
 const { renderCheckoutPage } = await import("../web/checkout-page.js");
@@ -144,6 +144,35 @@ console.log("─── Página de pago por HTTP (el link que recibe el cliente) 
   check("Sin token → 404 HTML", noToken.status === 404 && (noToken.headers.get("content-type") ?? "").includes("text/html"));
   const unknown = await app.request("/pay/NOEXISTE?t=x");
   check("Pedido inexistente → 404 HTML", unknown.status === 404 && (unknown.headers.get("content-type") ?? "").includes("text/html"));
+}
+
+console.log("─── Paso 65: el hook previo a liquidar falla cerrado ───");
+{
+  // x402 solo detiene el cobro con { abort: true }; si el hook lanza, registra un aviso y liquida igual
+  let claimed = 0;
+  const onClaim = () => void claimed++;
+  const quiet = console.error;
+  console.error = () => {};
+  const noCtx = beforeSettleGuard(undefined, onClaim);
+  const threw = beforeSettleGuard({ orderId: "X", token: "t" }, onClaim, () => {
+    throw new Error("database is locked");
+  });
+  console.error = quiet;
+  const refused = beforeSettleGuard({ orderId: "X", token: "t" }, onClaim, () => "Este pedido ya fue pagado.");
+  check("Sin contexto de pedido → aborta (antes se dejaba liquidar)", noCtx?.abort === true);
+  check("Si la revalidación lanza (p. ej. SQLite) → aborta, no liquida", threw?.abort === true && /No se hizo ningún cargo/.test(threw.reason));
+  check("Pedido rechazado → aborta con su motivo", refused?.abort === true && refused.reason === "Este pedido ya fue pagado.");
+  check("En ninguno de esos casos queda tomado el candado", claimed === 0);
+  const ok = beforeSettleGuard({ orderId: "X", token: "t" }, onClaim, () => null);
+  check("Pedido válido → sigue y toma el candado", ok === undefined && claimed === 1);
+}
+
+{
+  // La página de pago de una tienda que no está publicada no muestra el botón
+  const draftStore = { ...store.getStore("don-pepe")!, status: "draft" as const };
+  const order = store.getOrder(fresh.id)!;
+  const html = renderCheckoutPage({ store: draftStore, order: { ...order.order, status: "pending_payment", expires_at: null }, items: order.items, usdc: "0x0", chainId: 43113, explorer: "x", payToken: "t" });
+  check("Tienda en pruebas → la página lo dice y no trae botón ni script de pago", /en pruebas/.test(html) && !/pay-button/.test(html) && !/checkout\.js/.test(html));
 }
 
 db.close();

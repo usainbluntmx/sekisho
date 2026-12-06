@@ -58,6 +58,7 @@
     "@x402/mcp": "^2.29.0",
     "@zero-two-labs/sekisho": "^0.5.2",
     "hono": "^4.13.16",
+    "viem": "^2.57.7",
     "zod": "^4.6.7"
   },
   "devDependencies": {

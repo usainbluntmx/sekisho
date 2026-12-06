@@ -8,6 +8,10 @@ mkdirSync(dirname(DB_PATH), { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
 
+// busy_timeout primero: si otro proceso escribe (un script desde la consola del contenedor), SQLite
+// espera hasta 5 s en lugar de fallar al instante con "database is locked" (p. ej. al registrar un cobro)
+db.exec("PRAGMA busy_timeout = 5000;");
+
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;

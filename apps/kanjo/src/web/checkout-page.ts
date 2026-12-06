@@ -74,11 +74,13 @@ export function renderCheckoutPage({ store, order, items, usdc, chainId, explore
 
   const action = paid
     ? `<p>✅ Este pedido ya está pagado.</p>
-       ${order.payment_tx ? `<p class="muted"><a href="${explorer}/tx/${order.payment_tx}" target="_blank">Ver transacción</a></p>` : ""}`
+       ${order.payment_tx ? `<p class="muted"><a href="${explorer}/tx/${escapeHtml(order.payment_tx)}" target="_blank" rel="noopener noreferrer">Ver transacción</a></p>` : ""}`
     : isExpired(order)
       ? `<p>⏰ Este pedido venció sin pagarse. Pide al asistente que lo arme de nuevo.</p>`
       : order.status === "cancelled"
       ? `<p>Este pedido fue cancelado.</p>`
+      : store.status !== "published"
+      ? `<p>🧪 Esta tienda todavía está en pruebas: este pedido no se puede pagar.</p>`
       : `<button id="pay-button">Pagar ${formatUsdc(order.total_atomic)} USDC</button>
           <div id="no-wallet" class="no-wallet" hidden>
            <p><b>Para pagar necesitas una wallet.</b> Abre este pedido en el navegador de tu wallet:</p>
