@@ -146,6 +146,7 @@ Every store charges in **USDC**; the store's currency is only for typing prices 
   - non-canonical paths answer 404 before anything else: x402 matches its paid route ignoring case, repeated or trailing slashes and percent escapes (`/API/PAY`, `/api/pay/`, `//api/pay`), while the token check and the per-IP limit are mounted on the exact `/api/pay`;
   - the operator account uses viem's `nonceManager`: settlements of different orders, the splitter and wallet changes send from the same key without two transactions taking the same nonce;
   - SQLite waits up to 5 s for a lock (`busy_timeout`) instead of failing at once when a script run from the container's console is writing.
+  - splits are recorded only once they succeed on-chain (SDK 0.5.3): a split that reverts (for example because the vault was already split) throws instead of being logged as done, `distributions` stores the amounts from the vault's `Distributed` event, and a wallet change whose previous split reverts changes nothing.
 
 ## Telegram
 

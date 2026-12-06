@@ -40,7 +40,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@x402/mcp": "^2.29.0",
-    "@zero-two-labs/sekisho": "^0.5.2",
+    "@zero-two-labs/sekisho": "^0.5.3",
     "viem": "^2.57.7"
   },
   "devDependencies": {
