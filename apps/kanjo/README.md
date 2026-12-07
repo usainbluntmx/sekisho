@@ -264,7 +264,7 @@ Every variable is documented in [`.env.example`](.env.example). The service chec
 | `npm run telegram:setup` | Register the Telegram webhook and command menu, and print each store's link (`--info`, `--links`, `--commands`) |
 | `npm run store:profile` | Show, preview and save a store's business profile |
 | `npm run typecheck` | TypeScript check |
-| `npm run db:check` | Runs a test order (catalog, order, simulated payment) on a temporary copy of the database; the real one is never touched |
+| `npm run db:check` | Runs a test order (catalog, order, simulated payment) on a temporary copy of the database; the real one is never touched. Uses `STORE_ID` if it has two products in stock, otherwise the first store that does; with none, it says so and exits cleanly |
 | `npm run pay:check` | Shows the payment quote (vault, amount, network) of the latest pending order |
 | `npm run test:webhook` | Simulates a signed WhatsApp webhook |
 | `npm run voice:check` | Checks the ElevenLabs configuration |
