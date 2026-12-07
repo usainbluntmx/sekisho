@@ -41,8 +41,10 @@ import { sendWhatsAppVoiceNote, downloadWhatsAppMedia, transcribeAudio, whatsapp
 import { shouldReplyWithVoice, spokenText } from "./voice-text.js";
 import { registerVoiceWeb, VOICE_API_PATH } from "./voice-web.js";
 import {
+  createChatLimiter,
   downloadTelegramFile,
   isTelegramCustomer,
+  logShape,
   registerTelegramWebhook,
   sendTelegramText,
   setupTelegramCommands,
@@ -188,6 +190,13 @@ function processIncoming(msg: IncomingMessage): void {
     });
 }
 
+// Límite por persona en WhatsApp (paso 68), igual que en Telegram: cada mensaje puede llamar al agente
+const whatsappLimiter = createChatLimiter({
+  max: Number(process.env.WHATSAPP_MAX_MESSAGES ?? 20),
+  windowMs: Number(process.env.WHATSAPP_WINDOW_MINUTES ?? 10) * 60_000,
+});
+const whatsappExemptLimiter = createChatLimiter({ max: 100, windowMs: 10 * 60_000 });
+
 // Mensajes entrantes de WhatsApp: responder 200 de inmediato y procesar en segundo plano
 app.post("/webhook", async (c) => {
   const rawBody = await c.req.text();
@@ -212,7 +221,14 @@ app.post("/webhook", async (c) => {
       continue;
     }
 
-    console.log(`[webhook] ${msg.name} (${msg.from}): ${msg.text ?? `[${msg.type}]`}`);
+    const limit = skipsChatLimit(msg.from, msg.text, msg.type) ? whatsappExemptLimiter.allow(msg.from) : whatsappLimiter.allow(msg.from);
+    if (!limit.ok) {
+      markDone(msg.id); // no se atiende, y no debe recuperarse al reiniciar
+      if (limit.warn) sendText(msg.from, "Vas muy rápido 🙂 Espera unos minutos y me vuelves a escribir.").catch(() => {});
+      continue;
+    }
+    // Sin nombre ni texto: los logs no tienen la retención de la base
+    console.log(`[webhook] ${msg.from}: ${logShape(msg)}`);
     processIncoming(msg);
   }
 
@@ -228,7 +244,7 @@ if (TELEGRAM_ON) {
     save: saveIncoming,
     process: processIncoming,
     discard: (msg) => markDone(msg.id),
-    exempt: (msg) => skipsChatLimit(msg.from, msg.text),
+    exempt: (msg) => skipsChatLimit(msg.from, msg.text, msg.type),
     notifyLimited: (to) => {
       sendTelegramText(to, "Vas muy rápido 🙂 Espera unos minutos y me vuelves a escribir.").catch(() => {});
     },

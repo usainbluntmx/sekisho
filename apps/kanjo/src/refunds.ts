@@ -106,7 +106,17 @@ function sqliteSeconds(value: string): number {
 }
 
 export type RefundResult =
-  | { ok: true; orderId: string; amountAtomic: number; refundedAtomic: number; complete: boolean; customerNotified: boolean }
+  | {
+      ok: true;
+      orderId: string;
+      /** Lo que se aplicó al pedido (nunca más de lo que faltaba por reembolsar). */
+      amountAtomic: number;
+      /** Lo que la transacción mandó de más sobre lo que faltaba (no cuenta como reembolso del pedido). */
+      excessAtomic: number;
+      refundedAtomic: number;
+      complete: boolean;
+      customerNotified: boolean;
+    }
   | { ok: false; error: string };
 
 /** Verifica una transacción de reembolso y, si es válida, la registra y avisa al cliente. */
@@ -132,7 +142,8 @@ export async function recordRefund(storeId: string, orderId: string, tx: string)
 
   const wallets = storeWallets(storeId, store.merchant_address);
   const payers = new Set(info.payers.map((p) => p.toLowerCase()));
-  const matching = read.transfers.filter((t) => wallets.has(t.from.toLowerCase()) && payers.has(t.to.toLowerCase()));
+  // Solo cuentan transferencias con monto: una de 0 USDC no devuelve nada
+  const matching = read.transfers.filter((t) => t.value > 0n && wallets.has(t.from.toLowerCase()) && payers.has(t.to.toLowerCase()));
   if (matching.length === 0) {
     return {
       ok: false,
@@ -141,26 +152,33 @@ export async function recordRefund(storeId: string, orderId: string, tx: string)
   }
   // Después de revisar las transferencias: el hash del propio pago (que entra unos segundos antes de
   // guardar paid_at) recibe el mensaje que explica el error de verdad, no "es anterior al pago"
+  // Margen de 2 min: paid_at es la hora del servidor al registrar el pago y el bloque trae la de la red
   const paidAt = getOrder(info.orderId)!.order.paid_at;
-  if (paidAt && read.timestamp < sqliteSeconds(paidAt)) return { ok: false, error: "Esa transacción es anterior al pago del pedido; no puede ser su reembolso." };
+  if (paidAt && read.timestamp < sqliteSeconds(paidAt) - 120) return { ok: false, error: "Esa transacción es anterior al pago del pedido; no puede ser su reembolso." };
 
   const amount = matching.reduce((sum, t) => sum + t.value, 0n);
   if (amount > BigInt(Number.MAX_SAFE_INTEGER)) return { ok: false, error: "El monto de esa transacción no es válido." };
-  const amountAtomic = Number(amount);
 
   // Se vuelve a revisar justo antes de guardar: entre la lectura de la red y aquí pudo registrarse otro reembolso.
   const fresh = refundInfo(storeId, info.orderId)!;
   if (fresh.remainingAtomic === 0) return { ok: false, error: `El pedido ${info.orderId} ya está reembolsado por completo.` };
+  // Al pedido se le aplica a lo más lo que le faltaba; lo demás se informa como excedente, sin inflar /ventas
+  const sentAtomic = Number(amount);
+  const amountAtomic = Math.min(sentAtomic, fresh.remainingAtomic);
+  const excessAtomic = sentAtomic - amountAtomic;
+  // Quién recibió: todas las wallets que pagaron y recibieron algo en esta transacción
+  const senders = [...new Set(matching.map((t) => getAddress(t.from)))];
+  const recipients = [...new Set(matching.map((t) => getAddress(t.to)))];
   const inserted = db
     .prepare("INSERT OR IGNORE INTO refunds (tx, order_id, store_id, amount_atomic, from_address, to_address) VALUES (?, ?, ?, ?, ?, ?)")
-    .run(hash, info.orderId, storeId, amountAtomic, getAddress(matching[0].from), getAddress(matching[0].to));
+    .run(hash, info.orderId, storeId, amountAtomic, senders.join(","), recipients.join(","));
   if (Number(inserted.changes) === 0) return { ok: false, error: "Esa transacción ya está registrada como reembolso." };
 
   const refundedAtomic = fresh.refundedAtomic + amountAtomic;
   const complete = refundedAtomic >= fresh.paidAtomic;
   const customerNotified = enqueueRefund(info.orderId, hash, amountAtomic, complete);
-  console.log(`[refund] ${storeId} ${info.orderId}: ${amountAtomic} atómico (${hash})`);
-  return { ok: true, orderId: info.orderId, amountAtomic, refundedAtomic, complete, customerNotified };
+  console.log(`[refund] ${storeId} ${info.orderId}: ${amountAtomic} atómico${excessAtomic ? ` (+${excessAtomic} de más)` : ""} (${hash})`);
+  return { ok: true, orderId: info.orderId, amountAtomic, excessAtomic, refundedAtomic, complete, customerNotified };
 }
 
 function short(address: string): string {

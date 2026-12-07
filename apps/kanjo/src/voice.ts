@@ -48,7 +48,8 @@ export async function transcribeAudio(bytes: Uint8Array<ArrayBuffer>, mime: stri
   if (!res.ok) throw new Error(`ElevenLabs STT ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const data = (await res.json()) as { text?: string };
   const text = data.text?.trim() || null;
-  console.log(`[voice] STT ${Date.now() - started} ms: "${(text ?? "").slice(0, 80)}"`);
+  // Sin el texto transcrito: los logs no tienen la retención de la base
+  console.log(`[voice] STT ${Date.now() - started} ms: ${(text ?? "").length} caracteres`);
   return text;
 }
 

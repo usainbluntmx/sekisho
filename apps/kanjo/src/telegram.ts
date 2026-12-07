@@ -288,6 +288,13 @@ export interface TelegramWebhookOptions {
   /** Mensajes que no cuentan para el límite (no llaman al agente): administrador, alta de comerciantes. */
   exempt?: (msg: IncomingMessage) => boolean;
   perUser?: { max: number; windowMs: number };
+  /** Tope para lo exento (por defecto 100 por 10 min). */
+  exemptPerUser?: { max: number; windowMs: number };
+}
+
+/** Cómo se registra un mensaje en los logs: tipo y largo, nunca el contenido. */
+export function logShape(msg: { type: string; text?: string }): string {
+  return msg.text !== undefined ? `[${msg.type}, ${msg.text.length} caracteres]` : `[${msg.type}]`;
 }
 
 /**
@@ -296,6 +303,8 @@ export interface TelegramWebhookOptions {
  */
 export function registerTelegramWebhook(app: Hono, options: TelegramWebhookOptions): void {
   const limiter = createChatLimiter(options.perUser ?? { max: 20, windowMs: 10 * 60_000 });
+  // Lo exento (admin, alta de comerciantes) tiene su propio tope, generoso pero no infinito
+  const exemptLimiter = createChatLimiter(options.exemptPerUser ?? { max: 100, windowMs: 10 * 60_000 });
   app.post(TELEGRAM_PATH, async (c) => {
     const header = c.req.header("x-telegram-bot-api-secret-token") ?? "";
     if (!options.secret || !safeEqual(header, options.secret)) return c.text("Forbidden", 401);
@@ -306,13 +315,14 @@ export function registerTelegramWebhook(app: Hono, options: TelegramWebhookOptio
 
     // Primero el duplicado (Telegram reintenta si tardamos): un reintento no cuenta para el límite
     if (!options.save(msg)) return c.text("OK", 200);
-    const limit = options.exempt?.(msg) ? { ok: true, warn: false } : limiter.allow(msg.from);
+    const limit = options.exempt?.(msg) ? exemptLimiter.allow(msg.from) : limiter.allow(msg.from);
     if (!limit.ok) {
       options.discard?.(msg);
       if (limit.warn) options.notifyLimited?.(msg.from);
       return c.text("OK", 200);
     }
-    console.log(`[telegram] ${msg.name} (${msg.from}): ${msg.text ?? `[${msg.type}]`}`);
+    // Sin nombre ni texto: los logs no tienen la retención de la base (paso 68)
+    console.log(`[telegram] ${msg.from}: ${logShape(msg)}`);
     options.process(msg);
     return c.text("OK", 200);
   });

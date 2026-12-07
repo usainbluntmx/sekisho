@@ -20,7 +20,13 @@ const itemSchema = z
     unlimited: z.boolean({ error: "debe ser true o false" }).optional(),
     category: z.string().trim().max(60, "máximo 60 caracteres").default(""),
     description: z.string().trim().max(400, "máximo 400 caracteres").default(""),
-    image_url: z.string().trim().url("debe ser una URL completa (https://…)").optional(),
+    // Solo http(s): z.url() también acepta javascript: o data:
+    image_url: z
+      .string()
+      .trim()
+      .url("debe ser una URL completa (https://…)")
+      .refine((v) => /^https?:\/\//i.test(v), "debe empezar con https://")
+      .optional(),
   })
   .strict();
 

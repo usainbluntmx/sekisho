@@ -82,11 +82,11 @@ console.log("─── Mensajes largos de salida ───");
 console.log("─── Menú de comandos ───");
 {
   calls.length = 0;
-  const r = await tg.setupTelegramCommands("tg-1221618666");
+  const r = await tg.setupTelegramCommands("tg-100000001");
   const general = calls.find((c) => c.method === "setMyCommands" && c.body.scope?.type === "default");
   const admin = calls.find((c) => c.method === "setMyCommands" && c.body.scope?.type === "chat");
   check("Registra el menú general para todos", Boolean(general) && general!.body.commands.some((c: any) => c.command === "vender"));
-  check("…y el del admin solo en su chat (con /baja y /pendientes)", r.admin && admin?.body.scope.chat_id === 1221618666 && admin.body.commands.some((c: any) => c.command === "baja"));
+  check("…y el del admin solo en su chat (con /baja y /pendientes)", r.admin && admin?.body.scope.chat_id === 100000001 && admin.body.commands.some((c: any) => c.command === "baja"));
   const valid = (list: { command: string; description: string }[]) => list.every((c) => /^[a-z0-9_]{1,32}$/.test(c.command) && c.description.length >= 3 && c.description.length <= 256);
   check("Los comandos cumplen el formato de Telegram (a-z, 0-9, _ y descripción de 3 a 256)", valid(tg.CUSTOMER_COMMANDS) && valid(tg.ADMIN_COMMANDS));
   check("El menú general no muestra los comandos del admin", !tg.CUSTOMER_COMMANDS.some((c) => ["aprobar", "baja", "pendientes"].includes(c.command)));
@@ -109,10 +109,10 @@ console.log("─── Menú de cada dueño (paso 62) ───");
   check("Todos los menús cumplen el formato de Telegram y caben (≤ 100)", valid(owner) && valid(both) && both.length <= 100);
 
   calls.length = 0;
-  const r = await tg.setupTelegramCommands("tg-1221618666", ["tg-1221618666", "tg-777", "tg-777", "5215551111"]);
+  const r = await tg.setupTelegramCommands("tg-100000001", ["tg-100000001", "tg-777", "tg-777", "5215551111"]);
   const forChat = (id: number) => calls.find((c) => c.body.scope?.chat_id === id);
   check("Al arrancar: general + admin (que también es dueño) + cada dueño de Telegram una vez", r.admin && r.owners === 2 && calls.length === 3);
-  check("…el admin-dueño recibe el menú combinado", names(forChat(1221618666)!.body.commands).includes("probar") && names(forChat(1221618666)!.body.commands).includes("baja"));
+  check("…el admin-dueño recibe el menú combinado", names(forChat(100000001)!.body.commands).includes("probar") && names(forChat(100000001)!.body.commands).includes("baja"));
   check("…el dueño recibe el suyo; un dueño de WhatsApp no se toca", names(forChat(777)!.body.commands).includes("agregar") && !calls.some((c) => JSON.stringify(c.body).includes("5215551111")));
 
   calls.length = 0;
@@ -122,11 +122,11 @@ console.log("─── Menú de cada dueño (paso 62) ───");
   check("Un dueño que falla (bloqueó al bot) no detiene a los demás", partial.failed === 1 && Boolean(calls.find((c) => c.body.scope?.chat_id === 2)));
 
   calls.length = 0;
-  check("Tienda nueva → su menú de dueño al momento", (await tg.refreshOwnerMenu("tg-888", true, "tg-1221618666")) && calls[0]?.method === "setMyCommands" && names(calls[0].body.commands).includes("probar"));
+  check("Tienda nueva → su menú de dueño al momento", (await tg.refreshOwnerMenu("tg-888", true, "tg-100000001")) && calls[0]?.method === "setMyCommands" && names(calls[0].body.commands).includes("probar"));
   calls.length = 0;
-  check("Tienda borrada → se quita su menú propio (vuelve al general)", (await tg.refreshOwnerMenu("tg-888", false, "tg-1221618666")) && calls[0]?.method === "deleteMyCommands" && calls[0].body.scope.chat_id === 888);
+  check("Tienda borrada → se quita su menú propio (vuelve al general)", (await tg.refreshOwnerMenu("tg-888", false, "tg-100000001")) && calls[0]?.method === "deleteMyCommands" && calls[0].body.scope.chat_id === 888);
   calls.length = 0;
-  check("El admin sin tienda conserva el menú del admin", (await tg.refreshOwnerMenu("tg-1221618666", false, "tg-1221618666")) && names(calls[0].body.commands).includes("baja") && !names(calls[0].body.commands).includes("probar"));
+  check("El admin sin tienda conserva el menú del admin", (await tg.refreshOwnerMenu("tg-100000001", false, "tg-100000001")) && names(calls[0].body.commands).includes("baja") && !names(calls[0].body.commands).includes("probar"));
   calls.length = 0;
   check("Un dueño de WhatsApp no llama a Telegram", !(await tg.refreshOwnerMenu("5215550000", true)) && calls.length === 0);
   failNext = "Too Many Requests";

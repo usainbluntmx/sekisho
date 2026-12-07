@@ -150,7 +150,7 @@ export function savePreview(input: {
   const warnings = input.warnings ?? [];
   const storeName = input.storeName ?? null;
   const diff = diffAgainstStore(input.storeId, input.items);
-  const id = randomBytes(4).toString("hex").toUpperCase();
+  const id = randomBytes(6).toString("hex").toUpperCase();
   db.prepare(
     `INSERT INTO catalog_imports (id, store_id, source_url, status, currency, payload)
      VALUES (?, ?, ?, 'preview', ?, ?)`
@@ -191,6 +191,10 @@ export function applyCatalog(
     // Si cambia la unidad, el stock anterior ya no significa lo mismo (piezas ≠ gramos): se reinicia
     const changeUnit = db.prepare("UPDATE products SET unit = ?, stock = ? WHERE id = ?");
     const setStock = db.prepare("UPDATE products SET stock = ? WHERE id = ?");
+    const retire = db.prepare("UPDATE products SET active = 0 WHERE id = ?");
+    const openOrders = db.prepare(
+      "SELECT 1 FROM order_items i JOIN orders o ON o.id = i.order_id WHERE i.product_id = ? AND o.status = 'pending_payment' LIMIT 1"
+    );
     for (const item of items) {
       const unit = item.unit ?? "pieza"; // importaciones guardadas antes de existir la unidad
       const found = current.get(normalizeName(item.name));
@@ -202,7 +206,15 @@ export function applyCatalog(
         if (unlimited) {
           setStock.run(UNLIMITED_STOCK, found.id); // un servicio no se agota
         } else if (found.unit !== unit) {
-          changeUnit.run(unit, item.stock ?? stockFor(unit), found.id);
+          if (openOrders.get(found.id)) {
+            // Hay pedidos sin pagar con la unidad anterior: el producto viejo se retira con su unidad y su
+            // stock (esos pedidos se cobran y descuentan en piezas o gramos, como se pidieron) y la unidad
+            // nueva entra como otro producto con el mismo nombre
+            retire.run(found.id);
+            insert.run(row.store_id, item.name, item.description, item.price_atomic, unit, item.stock ?? stockFor(unit), item.category, item.image_url, label, unlimited);
+          } else {
+            changeUnit.run(unit, item.stock ?? stockFor(unit), found.id);
+          }
           if (item.stock === undefined) unitChanged.push(item.name);
         } else if (item.stock !== undefined) {
           setStock.run(item.stock, found.id); // el archivo trae el conteo real de la tienda

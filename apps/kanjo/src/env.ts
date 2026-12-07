@@ -133,6 +133,12 @@ positiveNumber("ORDER_RETENTION_DAYS");
 if (env.BACKUP && !["on", "off"].includes(env.BACKUP)) problems.push('BACKUP: debe ser "on" u "off"');
 positiveNumber("BACKUP_KEEP");
 positiveNumber("BACKUP_HOURS");
+// Límites (paso 68): mensajes por persona en WhatsApp y tope diario de respuestas del agente (0 = sin tope)
+positiveNumber("WHATSAPP_MAX_MESSAGES");
+positiveNumber("WHATSAPP_WINDOW_MINUTES");
+if (env.AGENT_DAILY_MAX !== undefined && env.AGENT_DAILY_MAX !== "" && !/^\d+$/.test(env.AGENT_DAILY_MAX.trim())) {
+  problems.push("AGENT_DAILY_MAX: debe ser un número entero (0 = sin tope)");
+}
 
 if (problems.length > 0) {
   console.error(

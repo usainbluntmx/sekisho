@@ -200,11 +200,13 @@ function end(owner: string): void {
 
 /**
  * Mensajes que no gastan llamadas al agente y no deben contar para el límite por persona:
- * el administrador, quien está en medio del alta, y /vender.
+ * el administrador, quien está en medio del alta, y /vender. Las notas de voz nunca: cada una se
+ * transcribe (ElevenLabs cobra), así que solo el admin queda fuera del límite con audio.
  */
-export function skipsChatLimit(from: string, text?: string): boolean {
+export function skipsChatLimit(from: string, text?: string, type?: string): boolean {
   if (!onboardingEnabled()) return false;
   if (from === adminId()) return true;
+  if (type === "audio") return false;
   if (text?.trim().toLowerCase() === "/vender" || text?.trim().toLowerCase() === "/start vender") return true;
   return load(from) !== undefined;
 }
@@ -1107,6 +1109,9 @@ async function refundCommand(store: Store, message: string): Promise<string> {
   return (
     `✅ Reembolso registrado: ${formatUsdc(result.amountAtomic)} USDC del pedido ${result.orderId}` +
     (result.complete ? " (reembolsado por completo)." : `. Llevas ${formatUsdc(result.refundedAtomic)} USDC reembolsados.`) +
+    (result.excessAtomic > 0
+      ? `\nLa transacción mandó ${formatUsdc(result.excessAtomic)} USDC más de lo que faltaba por devolver: eso no cuenta como reembolso de este pedido.`
+      : "") +
     (result.customerNotified ? "\nYa le avisé a tu cliente." : "\nTu cliente compró por la web o con un agente de IA, así que no tengo un chat para avisarle.") +
     `\n\nComprobante: ${EXPLORER}/tx/${tx.toLowerCase()}`
   );

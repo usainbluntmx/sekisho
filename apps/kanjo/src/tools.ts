@@ -3,11 +3,15 @@ import { createOrder, getOrder, getStore, isExpired, lineTotal, listProducts, or
 import { formatUsdc } from "./money.js";
 import { approxLocal } from "./currency.js";
 import { formatQuantity, fromBase } from "./units.js";
+import { merchantText } from "./untrusted.js";
+
+/** Líneas por pedido, igual que en MCP (place_order). */
+export const MAX_ORDER_LINES = 30;
 
 /** Línea de pedido para el agente: cantidad como la dice el cliente, unidad e importe. */
 function lineForAgent(l: OrderItem) {
   return {
-    name: l.name,
+    name: merchantText(l.name, 120) ?? "",
     quantity: fromBase(l.quantity, l.unit),
     unit: l.unit,
     ...(l.unit === "kg" ? { weight: formatQuantity(l.quantity, l.unit) } : {}),
@@ -64,6 +68,7 @@ export const TOOLS: Anthropic.Tool[] = [
           type: "array",
           description: "Productos del pedido.",
           minItems: 1,
+          maxItems: MAX_ORDER_LINES,
           items: {
             type: "object",
             properties: {
@@ -91,7 +96,7 @@ export const TOOLS: Anthropic.Tool[] = [
     input_schema: {
       type: "object",
       properties: {
-        order_id: { type: "string", description: "Id del pedido, 8 caracteres hexadecimales." },
+        order_id: { type: "string", description: "Id del pedido, 8 o 12 caracteres hexadecimales." },
       },
       required: ["order_id"],
     },
@@ -105,9 +110,10 @@ export function executeTool(name: string, input: unknown, ctx: ToolContext): Too
         const currency = getStore(ctx.storeId)?.profile.currency ?? "MXN";
         const products = listProducts(ctx.storeId).map((p) => ({
           product_id: p.id,
-          name: p.name,
-          description: p.description,
-          ...(p.category ? { category: p.category } : {}),
+          // Textos del comerciante: una línea y con tope (son datos, no instrucciones)
+          name: merchantText(p.name, 120) ?? "",
+          description: merchantText(p.description, 300),
+          ...(p.category ? { category: merchantText(p.category, 60) } : {}),
           unit: p.unit,
           price_usdc: formatUsdc(p.price_atomic),
           ...(approxLocal(p.price_atomic, currency) ? { price_local: approxLocal(p.price_atomic, currency) } : {}),
@@ -120,6 +126,10 @@ export function executeTool(name: string, input: unknown, ctx: ToolContext): Too
 
       case "order_create": {
         const { items } = input as { items: { product_id: number; quantity: number }[] };
+        if (!Array.isArray(items) || items.length === 0) return { content: "El pedido no trae productos.", isError: true };
+        if (items.length > MAX_ORDER_LINES) {
+          return { content: `Un pedido puede tener hasta ${MAX_ORDER_LINES} productos distintos.`, isError: true };
+        }
         const { order, items: lines } = createOrder(
           ctx.storeId,
           ctx.customerWaId,
@@ -140,7 +150,8 @@ export function executeTool(name: string, input: unknown, ctx: ToolContext): Too
       case "order_status": {
         const { order_id } = input as { order_id: string };
         const found = getOrder(order_id.trim().toUpperCase());
-        if (!found || found.order.customer_wa_id !== ctx.customerWaId) {
+        // Solo pedidos de este cliente en esta tienda
+        if (!found || found.order.customer_wa_id !== ctx.customerWaId || found.order.store_id !== ctx.storeId) {
           return { content: "No encontré un pedido con ese id para este cliente.", isError: true };
         }
         return {

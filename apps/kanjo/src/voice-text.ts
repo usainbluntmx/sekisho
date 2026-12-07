@@ -9,8 +9,8 @@
 export function spokenText(text: string, maxChars = Number(process.env.VOICE_MAX_CHARS ?? 600)): string {
   return text
     .replace(/https?:\/\/\S+/gi, "")
-    // Ids de pedido (8 caracteres hex, p. ej. 09D37429): se ven en pantalla, no se leen
-    .replace(/\b(?=[0-9A-F]*\d)(?=[0-9A-F]*[A-F])[0-9A-F]{8}\b/g, "")
+    // Ids de pedido (8 o 12 caracteres hex, p. ej. 09D37429): se ven en pantalla, no se leen
+    .replace(/\b(?=[0-9A-F]*\d)(?=[0-9A-F]*[A-F])(?:[0-9A-F]{12}|[0-9A-F]{8})\b/g, "")
     .replace(/Link de pago:?/gi, "")
     .replace(/[*_~`]/g, "")
     .replace(/\p{Extended_Pictographic}|️|‍/gu, "")

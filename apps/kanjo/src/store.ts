@@ -349,7 +349,10 @@ export function createOrder(
 ): { order: Order; items: OrderItem[] } {
   if (inputs.length === 0) throw new Error("El pedido está vacío");
 
-  const orderId = randomBytes(4).toString("hex").toUpperCase();
+  // 48 bits (12 caracteres): con 32 la mitad de las veces chocaban dos ids antes de ~77 mil pedidos.
+  // Los pedidos viejos de 8 caracteres siguen funcionando. Si aun así existe, se toma otro.
+  let orderId = randomBytes(6).toString("hex").toUpperCase();
+  while (db.prepare("SELECT 1 FROM orders WHERE id = ?").get(orderId)) orderId = randomBytes(6).toString("hex").toUpperCase();
 
   db.exec("BEGIN");
   try {

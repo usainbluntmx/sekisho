@@ -4,7 +4,7 @@
   "description": "AI sales agent for small businesses: chats with customers, builds orders and collects USDC through Sekisho",
   "main": "index.js",
   "scripts": {
-    "test": "npm run test:safety && npm run test:distribution && npm run test:security && npm run test:inbox && npm run test:catalog && npm run test:mcp && npm run test:profile && npm run test:stores && npm run test:orders && npm run test:templates && npm run test:telegram && npm run test:onboarding && npm run test:mainnet && npm run test:rpc && npm run test:retention && npm run test:backup",
+    "test": "npm run test:safety && npm run test:distribution && npm run test:security && npm run test:inbox && npm run test:catalog && npm run test:mcp && npm run test:profile && npm run test:stores && npm run test:orders && npm run test:templates && npm run test:telegram && npm run test:onboarding && npm run test:mainnet && npm run test:rpc && npm run test:retention && npm run test:backup && npm run test:hardening",
     "dev": "npm run build:web && node --disable-warning=ExperimentalWarning --env-file=.env --import tsx src/index.ts",
     "chat": "node --disable-warning=ExperimentalWarning --env-file=.env --import tsx src/dev-chat.ts",
     "seed": "node --disable-warning=ExperimentalWarning --env-file=.env --import tsx src/scripts/seed.ts",
@@ -15,6 +15,7 @@
     "build": "tsc && npm run build:web",
     "start": "node --disable-warning=ExperimentalWarning dist/scripts/seed.js && node --disable-warning=ExperimentalWarning dist/index.js",
     "backup": "node --disable-warning=ExperimentalWarning --import tsx src/scripts/backup-now.ts",
+    "test:hardening": "node --disable-warning=ExperimentalWarning --import tsx src/scripts/check-hardening.ts",
     "test:backup": "node --disable-warning=ExperimentalWarning --import tsx src/scripts/check-backup.ts",
     "test:rpc": "node --disable-warning=ExperimentalWarning --import tsx src/scripts/check-rpc-resilience.ts",
     "test:safety": "node --disable-warning=ExperimentalWarning --import tsx src/scripts/check-payment-safety.ts",

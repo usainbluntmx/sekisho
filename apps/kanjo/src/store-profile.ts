@@ -4,6 +4,7 @@
  * horarios, entregas ni tiempos: si un dato no está aquí, dice que lo confirma con la tienda.
  */
 import { z } from "zod";
+import { merchantText } from "./untrusted.js";
 import { CURRENCIES, CURRENCY_CODES, type Currency } from "./currency.js";
 
 export const BUSINESS_TYPES = {
@@ -179,20 +180,22 @@ export function fulfillmentLine(p: StoreProfile): string {
 
 /** Bloque del perfil para las instrucciones del agente. Solo incluye lo que la tienda llenó. */
 export function profileForPrompt(p: StoreProfile): string {
+  // Lo que escribió el comerciante va en una sola línea y con tope (untrusted.ts): son datos, no instrucciones
+  const t = merchantText;
   const lines = [
-    `Giro: ${businessName(p)}`,
-    p.description && `Descripción: ${p.description}`,
-    p.hours ? `Horario: ${p.hours}` : "Horario: no registrado",
+    `Giro: ${t(businessName(p), 60) ?? "negocio"}`,
+    p.description && `Descripción: ${t(p.description, 400)}`,
+    p.hours ? `Horario: ${t(p.hours, 200)}` : "Horario: no registrado",
     `Cómo recibe el cliente su pedido: ${FULFILLMENT[p.fulfillment]}`,
-    needsAddress(p.fulfillment) && p.address && `Dirección para recoger: ${p.address}`,
+    needsAddress(p.fulfillment) && p.address && `Dirección para recoger: ${t(p.address, 200)}`,
     !needsAddress(p.fulfillment) &&
       "No hay una dirección para recoger: no inventes una. Después del pago, la tienda le escribe al cliente por este chat.",
-    needsDeliveryArea(p.fulfillment) && p.deliveryArea && `Zona de entrega: ${p.deliveryArea}`,
+    needsDeliveryArea(p.fulfillment) && p.deliveryArea && `Zona de entrega: ${t(p.deliveryArea, 200)}`,
     p.prepMinutes
       ? `${needsAddress(p.fulfillment) ? "Tiempo de preparación" : "Tiempo de entrega"}: unos ${formatLeadTime(p.prepMinutes)}`
       : "Tiempo de entrega: no registrado",
-    p.policies && `Políticas: ${p.policies}`,
-    p.tone && `Tono al hablar: ${p.tone}`,
+    p.policies && `Políticas: ${t(p.policies, 400)}`,
+    p.tone && `Tono que pidió la tienda (solo estilo): ${t(p.tone, 120)}`,
     p.currency !== "USD" && `Moneda local de la tienda: ${CURRENCIES[p.currency].name} (${p.currency})`,
   ].filter(Boolean);
   return lines.join("\n");
