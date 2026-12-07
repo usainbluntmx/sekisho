@@ -57,6 +57,8 @@ export function formatReport(facts: Facts, alerts: Alert[]): string {
       `    Avisos: ${s.outbox.pending} pendiente(s), ${s.outbox.failed24h} fallido(s) en 24 h · repartidor: última revisión ${run}`
     );
     if (s.rpc?.custom) lines.push(`    RPC propia: ${s.rpc.ok === false ? `❌ falla desde ${s.rpc.failingSince} (${s.rpc.lastError})` : s.rpc.ok ? "✅ responde" : "sin revisar aún"}`);
+    if (s.backup) lines.push(`    Respaldo de la base: ${!s.backup.enabled ? "⚠️ apagado (BACKUP=off)" : s.backup.lastError ? `❌ ${s.backup.lastError.message}` : s.backup.lastAt ? `✅ última copia ${stamp(new Date(s.backup.lastAt))}` : "sin copias aún"}`);
+    if (s.payments?.unreconciled) lines.push(`    ⚠️ Cobros sin aplicar a su pedido: ${s.payments.unreconciled}`);
     if (s.fx) lines.push(`    Tipos de cambio: ${s.fx.inUse.join(", ") || "—"} · revisados ${s.fx.date ?? "sin fecha"}`);
     if (s.distributor.lastError) lines.push(`    Último error del repartidor (${stamp(new Date(s.distributor.lastError.at))}): ${s.distributor.lastError.message}`);
   }

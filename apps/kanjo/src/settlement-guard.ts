@@ -15,3 +15,7 @@ export function tryStartSettlement(orderId: string): boolean {
 export function endSettlement(orderId: string): void {
   inFlight.delete(orderId);
 }
+/** Cuántas liquidaciones hay en curso (el apagado ordenado las espera antes de cerrar). */
+export function settlementsInFlight(): number {
+  return inFlight.size;
+}

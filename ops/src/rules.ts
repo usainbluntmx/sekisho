@@ -69,6 +69,26 @@ export function evaluate(facts: Facts, rules: Watch["rules"]): Alert[] {
         text: `${where}: tipos de cambio ${parts.join(" · ")}. Actualiza FX_RATES y FX_RATES_DATE en Dokploy y redepliega (los precios ya guardados no cambian; afecta altas nuevas y aproximados).`,
       });
     }
+    if (s.payments && s.payments.unreconciled > 0) {
+      alerts.push({
+        key: `kanjo:${k.network}:unreconciled`,
+        text: `${where}: ${s.payments.unreconciled} cobro(s) entraron en la cadena pero su pedido no quedó pagado. Kanjō lo reintenta cada 5 min; si sigue, revisa los logs ("Conciliación").`,
+      });
+    }
+    if (s.backup?.enabled) {
+      const maxHours = rules.kanjoBackupMaxHours ?? 26;
+      if (s.backup.lastError) {
+        alerts.push({
+          key: `kanjo:${k.network}:backup`,
+          text: `${where}: el respaldo de la base falló (${s.backup.lastError.message}). Última copia buena: ${s.backup.lastAt ?? "ninguna"}.`,
+        });
+      } else if (!s.backup.lastAt || now - Date.parse(s.backup.lastAt) > maxHours * 3_600_000) {
+        alerts.push({
+          key: `kanjo:${k.network}:backup`,
+          text: `${where}: no hay copia de la base desde ${s.backup.lastAt ?? "nunca"} (se respalda cada 24 h).`,
+        });
+      }
+    }
     if (s.distributor.lastRunAt && now - Date.parse(s.distributor.lastRunAt) > rules.kanjoDistributorMaxMinutes * 60_000) {
       alerts.push({
         key: `kanjo:${k.network}:distributor`,

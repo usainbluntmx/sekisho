@@ -591,3 +591,14 @@ export function salesSummary(storeId: string): SalesSummary {
     refundsAllTime: { count: Number(rAll.n), totalAtomic: Number(rAll.total) },
   };
 }
+
+/** Pagos registrados cuyo pedido no está pagado (lo que la conciliación aún no resolvió). */
+export function unreconciledPayments(): number {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM payments p JOIN orders o ON o.id = p.order_id
+       WHERE p.kind = 'order' AND o.status <> 'paid' AND p.created_at > datetime('now', '-30 days')`
+    )
+    .get() as { n: number };
+  return Number(row.n);
+}

@@ -8,6 +8,8 @@
 import { db } from "./db.js";
 import { fxDate, rateFor, staleCurrencies, type Currency } from "./currency.js";
 import { rpcHealth, type RpcHealth } from "./rpc-health.js";
+import { backupHealth, type BackupHealth } from "./backup.js";
+import { unreconciledPayments } from "./store.js";
 
 export interface KanjoStatus {
   service: "Kanjō";
@@ -22,6 +24,10 @@ export interface KanjoStatus {
   fx: { date: string | null; inUse: string[]; stale: Currency[]; missing: string[] };
   /** RPC propia: si responde y desde cuándo falla (nunca su URL). */
   rpc: RpcHealth;
+  /** Respaldo de la base: si está activo, la copia más reciente y el último error (nunca la ruta). */
+  backup: Pick<BackupHealth, "enabled" | "lastAt" | "lastError">;
+  /** Cobros registrados cuyo pedido aún no quedó pagado (la conciliación los resuelve cada 5 min). */
+  payments: { unreconciled: number };
 }
 
 const health: { lastRunAt: string | null; lastError: { at: string; message: string } | null } = { lastRunAt: null, lastError: null };
@@ -76,5 +82,7 @@ export function kanjoStatus(info: { network: string; chainId: number; operator: 
       return { date: fxDate() ? process.env.FX_RATES_DATE!.trim() : null, inUse, stale: staleCurrencies(inUse), missing: inUse.filter((c) => rateFor(c) === undefined) };
     })(),
     rpc: rpcHealth(),
+    backup: (({ enabled, lastAt, lastError }) => ({ enabled, lastAt, lastError }))(backupHealth()),
+    payments: { unreconciled: unreconciledPayments() },
   };
 }

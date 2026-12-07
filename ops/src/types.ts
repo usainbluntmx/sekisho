@@ -38,6 +38,10 @@ export interface KanjoStatusJson {
   fx?: { date: string | null; inUse: string[]; stale: string[]; missing: string[] };
   /** Desde el paso 63: salud de la RPC propia de esa instancia (nunca su URL). */
   rpc?: { custom: boolean; ok: boolean | null; checkedAt: string | null; failingSince: string | null; lastError: string | null };
+  /** Desde el paso 67: respaldo diario de la base (nunca su ruta). */
+  backup?: { enabled: boolean; lastAt: string | null; lastError: { at: string; message: string } | null };
+  /** Desde el paso 67: cobros registrados cuyo pedido aún no quedó pagado. */
+  payments?: { unreconciled: number };
 }
 
 /** watch.json: qué se vigila. Solo direcciones públicas. */
@@ -75,6 +79,8 @@ export interface Watch {
     kanjoDistributorMaxMinutes: number;
     /** Minutos que puede fallar la RPC propia de Kanjō antes de alertar (default 15). */
     kanjoRpcMaxMinutes?: number;
+    /** Horas sin una copia nueva de la base antes de alertar (por defecto 26: se respalda cada 24 h). */
+    kanjoBackupMaxHours?: number;
   };
 }
 

@@ -11,6 +11,8 @@ import {
   recordPayment,
   type PaymentRecord,
 } from "./store.js";
+import { db } from "./db.js";
+import { unreconciledPayments } from "./store.js";
 import { getPaymentMethod } from "./payments/index.js";
 import { sekisho, type UsdcQuoteDetails } from "./payments/usdc-sekisho.js";
 import { enqueueDuplicatePayment, enqueueOrderPaid } from "./notify.js";
@@ -182,6 +184,12 @@ export function recordSettledOrder(
   } catch (error) {
     console.error(`[pago] CRÍTICO: el pago ${payment.tx} se liquidó pero el pedido ${orderId} no se pudo actualizar`, error);
     recordSafely({ ...base, kind: "order" });
+    // El pago quedó en payments: la conciliación (al arrancar y cada 5 min) marca el pedido como pagado
+    // y lanza los avisos. Mientras, el admin se entera
+    alertAdmin(
+      `settle-unrecorded:${orderId}:${payment.tx}`,
+      `⚠️ Pedido *${orderId}*: el cobro entró (${EXPLORER}/tx/${payment.tx}) pero no pude marcar el pedido como pagado. Lo reintento cada 5 minutos; si sigue así, revisa los logs.`
+    );
     return { updated: false };
   }
 
@@ -214,6 +222,54 @@ export interface RescueOptions {
   /** Revisiones tardías (por si la transacción se queda en el mempool): 2 y 10 min. */
   lateChecksMs?: number[];
   after?: (orderId: string, tx: string) => Promise<void>;
+}
+
+/** Aviso al admin por la bandeja de salida; nunca lanza (se llama justo cuando algo ya falló). */
+function alertAdmin(key: string, text: string): void {
+  const admin = process.env.KANJO_ADMIN_ID?.trim();
+  if (!admin) return;
+  try {
+    enqueueNotification(key, admin, text);
+    kickOutbox();
+  } catch (error) {
+    console.error("[pago] No se pudo avisar al admin:", error);
+  }
+}
+
+export interface ReconcileResult {
+  /** Pedidos que se marcaron pagados en esta pasada. */
+  fixed: string[];
+  /** Pagos que siguen sin poder aplicarse a su pedido. */
+  pending: number;
+}
+
+/**
+ * Conciliación: un cobro registrado en payments (kind "order") cuyo pedido no quedó pagado, porque
+ * marcarlo falló justo después de liquidar (la base ocupada, el proceso que se cayó…). Se marca pagado
+ * con esa transacción, como cualquier pago (también si el pedido venció o la tienda se dio de baja), y
+ * corren los avisos y el reparto. Idempotente: un pedido ya pagado no vuelve a salir.
+ */
+export function reconcileRecordedPayments(after: (orderId: string, tx: string) => Promise<void> = afterOrderPaid): ReconcileResult {
+  const rows = db
+    .prepare(
+      `SELECT p.tx, p.order_id AS orderId FROM payments p JOIN orders o ON o.id = p.order_id
+       WHERE p.kind = 'order' AND o.status <> 'paid' AND p.created_at > datetime('now', '-30 days')
+       ORDER BY p.created_at`
+    )
+    .all() as { tx: string; orderId: string }[];
+  const fixed: string[] = [];
+  for (const { tx, orderId } of rows) {
+    try {
+      const result = markOrderPaid(orderId, tx);
+      if (!result.updated) continue;
+      fixed.push(orderId);
+      console.log(`[pago] Conciliación: el pedido ${orderId} quedó pagado con ${EXPLORER}/tx/${tx}`);
+      after(orderId, tx).catch((error) => console.error(`[pago] Error en tareas posteriores al pago del pedido ${orderId}:`, error));
+    } catch (error) {
+      console.error(`[pago] Conciliación: el pedido ${orderId} todavía no se pudo marcar como pagado:`, error);
+    }
+  }
+  return { fixed, pending: unreconciledPayments() };
 }
 
 function warnAdmin(orderId: string, from: string): void {

@@ -129,6 +129,10 @@ positiveNumber("DISTRIBUTE_CHECK_MINUTES");
 positiveNumber("HISTORY_HOURS");
 positiveNumber("CONVERSATION_RETENTION_DAYS");
 positiveNumber("ORDER_RETENTION_DAYS");
+// Respaldo diario de la base (paso 67)
+if (env.BACKUP && !["on", "off"].includes(env.BACKUP)) problems.push('BACKUP: debe ser "on" u "off"');
+positiveNumber("BACKUP_KEEP");
+positiveNumber("BACKUP_HOURS");
 
 if (problems.length > 0) {
   console.error(

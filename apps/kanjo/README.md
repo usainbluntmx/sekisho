@@ -19,7 +19,7 @@ Customer's wallet signs EIP-3009 (no gas) ─▶ GET /api/pay (x402)
 ```
 
 - **Agent:** Claude through the Anthropic API, with three tools: `catalog_list`, `order_create` and `order_status`. Products, prices and stock come from the store database through those tools.
-- **Payment link:** each order gets a random 128-bit token. Without it, `/pay/<order>` returns the "order not found" page (404). The page uses the order's own store. `npm test` requests it over HTTP, CI runs all 15 test suites, and the [monitor](../../ops/README.md) checks in production that the route still answers.
+- **Payment link:** each order gets a random 128-bit token. Without it, `/pay/<order>` returns the "order not found" page (404). The page uses the order's own store. `npm test` requests it over HTTP, CI runs all 16 test suites, and the [monitor](../../ops/README.md) checks in production that the route still answers.
 - **Checkout:** a page that asks the customer's wallet for one EIP-3009 signature. The operator key submits it and pays the gas; the customer only needs USDC. Only published stores charge: an order from a draft (`/probar`) or from a store taken down with `/baja` shows "store in testing" and cannot be paid.
 - **Split:** USDC lands in the store's SplitVault. The [SDK distributor](../../sdk/README.md) splits in batches (≥ 5 USDC, or after 24 h once at least 0.25 USDC is pending), so gas stays below the fee. Right after a payment only the vault that was paid is checked; the periodic check covers all of them.
 
@@ -146,6 +146,7 @@ Every store charges in **USDC**; the store's currency is only for typing prices 
   - non-canonical paths answer 404 before anything else: x402 matches its paid route ignoring case, repeated or trailing slashes and percent escapes (`/API/PAY`, `/api/pay/`, `//api/pay`), while the token check and the per-IP limit are mounted on the exact `/api/pay`;
   - the operator account uses viem's `nonceManager`: settlements of different orders, the splitter and wallet changes send from the same key without two transactions taking the same nonce;
   - SQLite waits up to 5 s for a lock (`busy_timeout`) instead of failing at once when a script run from the container's console is writing.
+  - payments recorded but not applied to their order are reconciled on start and every 5 min, the database is backed up daily, and a redeploy stops cleanly (see [Deploy](#deploy));
   - splits are recorded only once they succeed on-chain (SDK 0.5.3): a split that reverts (for example because the vault was already split) throws instead of being logged as done, `distributions` stores the amounts from the vault's `Distributed` event, and a wallet change whose previous split reverts changes nothing.
 
 ## Telegram
@@ -242,13 +243,14 @@ Every variable is documented in [`.env.example`](.env.example). The service chec
 | `MIN_ORDER_USDC` | no | Minimum order total in USDC. Default 0.50 on mainnet (below ~0.38 the 1.5% fee does not cover the gas of settling and splitting) and none on Fuji. `0` turns it off |
 | `TELEGRAM_CHANNEL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` | for Telegram | Turns on `/telegram/webhook`, the bot token from BotFather, and the webhook secret |
 | `TELEGRAM_MAX_MESSAGES`, `TELEGRAM_WINDOW_MINUTES` | no | Messages per person per window (default 20 per 10 min) |
+| `BACKUP`, `BACKUP_HOURS`, `BACKUP_KEEP`, `BACKUP_DIR` | no | Database backups: on by default, one checked copy every 24 h, the last 7 kept, in `data/backups` unless `BACKUP_DIR` says otherwise. See [Backups](#backups) |
 | `MERCHANT_ONBOARDING`, `KANJO_ADMIN_ID`, `ONBOARDING_MAX_DRAFTS`, `ONBOARDING_DRAFT_DAYS` | for onboarding | Turns on store creation from the chat, who approves stores (`tg-<chat_id>` or a WhatsApp number), the cap on unpublished stores, and the days after which an inactive draft is deleted. Needs a rate for MXN (`FX_RATES` or `FX_MXN_PER_USDC`) |
 
 ## Scripts
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Payment safety, split policy, security, inbox, catalog/voice, MCP, business profile, multi-store, weight/expiry and payment page (HTTP), template, Telegram, onboarding, mainnet-check and retention/privacy checks. CI runs all of them |
+| `npm test` | Payment safety, split policy, security, inbox, catalog/voice, MCP, business profile, multi-store, weight/expiry and payment page (HTTP), template, Telegram, onboarding, mainnet-check, RPC resilience, retention/privacy, and backups/reconciliation/shutdown checks. CI runs all of them |
 | `npm run store:create` | Preview and create a store (id, name, wallet, optional profile) |
 | `npm run store:template -- <type>` | Example profile and catalog to edit for a business type |
 | `npm run catalog:load -- <store> <file>` | Preview and load a catalog from a JSON file |
@@ -262,11 +264,33 @@ Every variable is documented in [`.env.example`](.env.example). The service chec
 | `npm run mainnet:check` | Read-only review before switching to mainnet (see below). Exits with code 1 if something blocks it |
 | `npm run distribute` | Runs the split policy once (`--force` splits whatever is pending) |
 | `npm run gas:report` | Live gas cost of settling and splitting |
+| `npm run backup` | Makes a checked database backup now (`--list` lists them, `--check <file>` checks one before restoring). In Docker: `node dist/scripts/backup-now.js` from `/app` |
 | `npm run catalog:import -- <url> [--store <id>]` / `catalog:apply -- <id>` | Catalog from a web page |
 
 ## Deploy
 
 The [`Dockerfile`](Dockerfile) builds a production image that runs as an unprivileged user, seeds the demo store on start and checks its own health on `/`. The demo store (Café Kanjō) lives only on Fuji: with `NETWORK=avalanche` the seed does not create it and hides it if it exists (going back to Fuji publishes it again), and customers who have not opened a store's link are asked to open one instead of landing on the demo. Mount a volume on `/app/data`: the SQLite database lives there. Two instances run on Dokploy behind a Cloudflare tunnel, each with its own database, operator key and Telegram bot: the demo on Fuji at `kanjo-demo.zerotwolabs.xyz` (@kanjo_v1_bot) and mainnet at `kanjo.zerotwolabs.xyz` (@kanjo_v2_bot).
+
+### Stopping and restarting
+
+On a redeploy Docker sends `SIGTERM` and kills the process 10 s later. Node runs as the container's process 1, where `SIGTERM` does nothing without a handler, so before this a redeploy killed Kanjō in the middle of whatever it was doing. Now, on `SIGTERM` (or `SIGINT`), it stops taking new payments (`/api/pay` and `/mcp` answer 503 with `Retry-After`), waits up to 8 s for the settlements in progress and their records, closes the database so the WAL is written, and exits with code 0.
+
+### Reconciliation
+
+A settled payment is recorded in `payments` and then its order is marked paid. If marking the order fails (a locked database, a crash in between), the admin gets a notice and the payment stays recorded. On start and every 5 minutes Kanjō looks for recorded payments whose order is not paid, marks them paid with that transaction (also when the order expired or the store was taken down, as with any late payment) and runs the usual notices and split. `GET /status` reports how many are still waiting (`payments.unreconciled`), and the monitor alerts while it is above 0. A payment that settled on-chain but was never written to `payments` (the process died between the two) is not covered here: the settlement rescue (see Features) checks the chain only while the process is running.
+
+### Backups
+
+The database is the stores' sales record (paid orders, payments, refunds, splits). The funds are safe on-chain either way, but support and refunds need the history. On start and then every hour Kanjō checks whether `BACKUP_HOURS` (24) have passed since the last copy. If so, it copies the live database with SQLite's backup API (consistent while it keeps writing), stores it as one file (`kanjo-<date>.db`), checks it with `PRAGMA integrity_check`, and deletes all but the last `BACKUP_KEEP` (7). A copy that fails the check is removed. `GET /status` reports `backup` (`enabled`, `lastAt`, `lastError`, never the path) and the monitor alerts if a backup fails or the last one is more than 26 h old.
+
+The copies live in `data/backups`, on the same volume: they protect against a mistake or a damaged database, not against losing the disk. Copy them off the server regularly, for example with `scp` from your machine.
+
+To restore:
+
+1. In the container, check the copy: `cd /app && node dist/scripts/backup-now.js --check data/backups/kanjo-<date>.db`.
+2. Stop the app in Dokploy.
+3. On the volume, move `kanjo.db`, `kanjo.db-wal` and `kanjo.db-shm` aside, and copy the backup in as `kanjo.db`.
+4. Start the app. Anything paid after the copy is still on-chain, but not in the restored database.
 
 ## Going to mainnet
 

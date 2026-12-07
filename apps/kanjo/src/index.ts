@@ -31,7 +31,10 @@ import { registerMcp, MCP_PATH } from "./mcp.js";
 import { startOutboxWorker } from "./outbox.js";
 import { expireStaleDrafts, skipsChatLimit } from "./onboarding.js";
 import { expireOrders, listStores, orderTtlMinutes } from "./store.js";
-import { isSettling } from "./settlement-guard.js";
+import { isSettling, settlementsInFlight } from "./settlement-guard.js";
+import { reconcileRecordedPayments } from "./order-payment.js";
+import { startBackupScheduler } from "./backup.js";
+import { db } from "./db.js";
 import { devChatSender, recoverPaidNotifications } from "./notify.js";
 import { canonicalPaths, limitBody, pageSecurityHeaders, rateLimit, safeEqual, SIGNING_PAGE_CSP, VOICE_PAGE_CSP } from "./security.js";
 import { sendWhatsAppVoiceNote, downloadWhatsAppMedia, transcribeAudio, whatsappVoiceEnabled } from "./voice.js";
@@ -56,6 +59,18 @@ process.on("unhandledRejection", (reason) => {
 });
 
 const app = new Hono();
+
+// Apagado ordenado (paso 67): al recibir SIGTERM ya no se aceptan cobros nuevos
+let shuttingDown = false;
+
+// Durante el apagado: ningún cobro nuevo empieza (los que ya están en curso terminan)
+app.use("*", async (c, next) => {
+  if (shuttingDown && (c.req.path === "/api/pay" || c.req.path === MCP_PATH)) {
+    c.header("retry-after", "10");
+    return c.json({ error: "Kanjō se está reiniciando. Intenta de nuevo en unos segundos." }, 503);
+  }
+  await next();
+});
 
 // Antes que todo: rutas no canónicas → 404 (x402 normaliza la ruta de cobro y Hono no; ver security.ts)
 app.use("*", canonicalPaths(["/api/pay", MCP_PATH, VOICE_API_PATH, TELEGRAM_PATH]));
@@ -330,12 +345,54 @@ function sweepExpiredOrders(): void {
 sweepExpiredOrders();
 setInterval(sweepExpiredOrders, 60_000).unref();
 
+// Conciliación (paso 67): un cobro registrado cuyo pedido no quedó pagado se marca pagado y avisa
+function reconcile(): void {
+  try {
+    const { fixed, pending } = reconcileRecordedPayments();
+    if (fixed.length) console.log(`[pago] Conciliación: ${fixed.length} pedido(s) quedaron pagados: ${fixed.join(", ")}`);
+    if (pending) console.warn(`[pago] Conciliación: ${pending} cobro(s) registrado(s) siguen sin aplicarse a su pedido`);
+  } catch (error) {
+    console.error("[pago] No se pudo correr la conciliación:", error);
+  }
+}
+reconcile();
+setInterval(reconcile, 5 * 60_000).unref();
+
+// Respaldo diario de la base (BACKUP=off lo apaga)
+startBackupScheduler();
+
 // Salud de la RPC propia: si falla, se sigue con las públicas, pero /status y el monitor lo avisan
 startRpcHealthCheck(RPC_URL);
 console.log(`[pedidos] Los pedidos sin pagar vencen a los ${orderTtlMinutes()} min`);
 
-serve({ fetch: app.fetch, port: PORT });
+const server = serve({ fetch: app.fetch, port: PORT });
 console.log(`[kanjo] Servidor en http://localhost:${PORT}`);
+
+/**
+ * Apagado ordenado: Docker manda SIGTERM y, si el proceso no termina, SIGKILL a los 10 s. Node corre
+ * como proceso 1 del contenedor, donde SIGTERM no hace nada sin un manejador: sin esto, un redeploy
+ * mataba el proceso a medio cobro. Ahora deja de aceptar cobros, espera hasta 8 s a que terminen las
+ * liquidaciones en curso (y su registro), cierra la base (el WAL queda escrito) y sale.
+ */
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[kanjo] ${signal}: dejo de aceptar cobros y espero los que están en curso`);
+  server.close();
+  const deadline = Date.now() + 8_000;
+  while (settlementsInFlight() > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+  const left = settlementsInFlight();
+  if (left > 0) console.warn(`[kanjo] Salgo con ${left} liquidación(es) sin terminar; si alcanzaron a registrarse, la conciliación los aplica al arrancar`);
+  try {
+    db.close();
+  } catch (error) {
+    console.error("[kanjo] No se pudo cerrar la base:", error);
+  }
+  console.log("[kanjo] Apagado");
+  process.exit(0);
+}
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("SIGINT", () => void shutdown("SIGINT"));
 if (TELEGRAM_ON) {
   console.log(`[kanjo] Canal Telegram: ${process.env.PUBLIC_BASE_URL ?? ""}${TELEGRAM_PATH} (configúralo con telegram:setup)`);
   // Menús de comandos al arrancar: el general, el del admin y el de cada dueño (sin tener que correr telegram:setup)

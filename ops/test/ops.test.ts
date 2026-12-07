@@ -294,6 +294,29 @@ test("Kanjō: la RPC propia caída más de 15 min alerta; una falla reciente o s
   assert.deepEqual(evaluate(f, rules), []);
 });
 
+test("Kanjō (paso 67): respaldo viejo, fallido o ausente alerta; apagado o instancia vieja no; cobros sin conciliar alertan", () => {
+  const f = healthy();
+  const hoursAgo = (h: number) => new Date(f.at.getTime() - h * 3_600_000).toISOString();
+  f.kanjo = [kanjoEntry(kanjoStatus({ backup: { enabled: true, lastAt: hoursAgo(3), lastError: null }, payments: { unreconciled: 0 } }))];
+  assert.deepEqual(evaluate(f, rules), []);
+  assert.match(formatReport(f, []), /Respaldo de la base: ✅ última copia/);
+  f.kanjo = [kanjoEntry(kanjoStatus({ backup: { enabled: true, lastAt: hoursAgo(30), lastError: null } }))];
+  assert.equal(evaluate(f, rules)[0]?.key, "kanjo:avalanche:backup");
+  assert.match(evaluate(f, rules)[0]!.text, /no hay copia de la base desde/);
+  f.kanjo = [kanjoEntry(kanjoStatus({ backup: { enabled: true, lastAt: null, lastError: null } }))];
+  assert.match(evaluate(f, rules)[0]!.text, /desde nunca/);
+  f.kanjo = [kanjoEntry(kanjoStatus({ backup: { enabled: true, lastAt: hoursAgo(3), lastError: { at: hoursAgo(1), message: "disk full" } } }))];
+  assert.match(evaluate(f, rules)[0]!.text, /falló \(disk full\)/);
+  f.kanjo = [kanjoEntry(kanjoStatus({ backup: { enabled: false, lastAt: null, lastError: null } }))];
+  assert.deepEqual(evaluate(f, rules), []);
+  assert.match(formatReport(f, []), /apagado \(BACKUP=off\)/);
+  f.kanjo = [kanjoEntry(kanjoStatus())];
+  assert.deepEqual(evaluate(f, rules), [], "una instancia sin los campos nuevos no alerta");
+  f.kanjo = [kanjoEntry(kanjoStatus({ payments: { unreconciled: 2 } }))];
+  assert.equal(evaluate(f, rules)[0]?.key, "kanjo:avalanche:unreconciled");
+  assert.match(formatReport(f, []), /Cobros sin aplicar a su pedido: 2/);
+});
+
 test("withKanjo suma el operador y las tiendas de Kanjō sin duplicar direcciones", () => {
   const watch = structuredClone(watchJson) as unknown as Watch;
   const status = kanjoStatus({ stores: [{ id: "tornillo", merchant: STORE_WALLET, lastPaidAt: null }, { id: "dup", merchant: MERCHANT, lastPaidAt: null }] });
