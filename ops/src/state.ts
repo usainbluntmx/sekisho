@@ -45,7 +45,8 @@ export function blindedPrefixes(errors: { key: string }[]): string[] {
   for (const { key } of errors) {
     const [source, network, address] = key.split(":");
     const addr = address?.toLowerCase();
-    if (source === "metrics") prefixes.push("metrics:");
+    // La antigüedad de lo pendiente (stale:) también sale de /v1/metrics: si no se pudo leer, no está resuelta
+    if (source === "metrics") prefixes.push("metrics:", "stale:");
     else if (source === "rpc" && network) prefixes.push(`avax:${network}:`, `split:${network}:`, `stale:${network}:`);
     else if (source === "balance" && network && addr) prefixes.push(`avax:${network}:${addr}`);
     else if (source === "vault" && network && addr) prefixes.push(`split:${network}:${addr}`, `stale:${network}:${addr}`);

@@ -110,8 +110,38 @@ function buildMcpServer(): McpServer {
 }
 
 // ───── Límite por IP (en memoria; el servicio corre en una instancia) ─────
-function clientIp(c: Context): string {
-  return c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
+/**
+ * Clave del cliente para los límites por IP (paso 69).
+ *
+ * TRUST_PROXY dice qué cabecera se cree: "cloudflare" (por defecto) solo CF-Connecting-IP, que pone
+ * Cloudflare Tunnel y el cliente no puede falsificar mientras el origen solo sea accesible por el túnel;
+ * "forwarded" el primer X-Forwarded-For (detrás de otro proxy que lo reescriba); "none" ninguna (se usa
+ * la dirección de la conexión). Antes se aceptaba X-Forwarded-For siempre, y cualquiera que llegara al
+ * origen sin pasar por el túnel elegía su IP en cada petición.
+ *
+ * IPv6 se agrupa por /64: una sola conexión doméstica tiene millones de direcciones.
+ */
+function clientIp(c: Context, mode: string = process.env.TRUST_PROXY ?? "cloudflare"): string {
+  const header =
+    mode === "cloudflare"
+      ? c.req.header("cf-connecting-ip")
+      : mode === "forwarded"
+        ? c.req.header("x-forwarded-for")?.split(",")[0]
+        : undefined;
+  const socket = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress;
+  return ipKey(header?.trim() || socket || "local");
+}
+
+/** IPv4 tal cual; IPv6 recortada a su /64 ("2001:db8:1:2::/64"); una IPv4 mapeada en IPv6 vuelve a IPv4. */
+function ipKey(ip: string): string {
+  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
+  if (v4) return v4[1];
+  if (!ip.includes(":")) return ip;
+  const [head, tail = ""] = ip.toLowerCase().split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const full = [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+  return `${full.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
 function rateLimit(maxPerMinute: number): MiddlewareHandler {

@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# Solo lectura: ningún job escribe en el repo
+permissions:
+  contents: read
+
 jobs:
   contracts:
     name: Contracts (Hardhat)
@@ -20,6 +24,7 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
+      - run: npx solhint "contracts/**/*.sol"
       - run: npx hardhat test
       - uses: actions/setup-python@v6
         with:
@@ -189,5 +194,6 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
       # Igual que `npm audit --omit=dev --audit-level=high`, con excepciones que vencen (apps/web/audit-allowlist.json)
+      - run: node --test ../../scripts/audit-gate.test.mjs
       - run: node ../../scripts/audit-gate.mjs
       - run: npm run build

@@ -64,11 +64,16 @@ export function validateDirectory(dir: Directory): string[] {
     if (!s.name || !s.description) p("faltan name o description");
     if (s.kind !== "http" && s.kind !== "mcp" && s.kind !== "mcp-store") p('kind debe ser "http", "mcp" o "mcp-store"');
     if (s.kind === "mcp" && !s.tool) p("un servicio MCP necesita tool");
-    try {
-      if (new URL(s.url).protocol !== "https:") p("url debe ser https");
-    } catch {
-      p("url inválida");
+    // Toda URL que se publica en el sitio o que sondea el monitor: https (un "javascript:" en docs sería un
+    // link ejecutable en sekisho.zerotwolabs.xyz/services/)
+    for (const [field, value] of [["url", s.url], ["provider.url", s.provider?.url], ["docs", s.docs]] as const) {
+      try {
+        if (new URL(value ?? "").protocol !== "https:") p(`${field} debe ser https`);
+      } catch {
+        p(`${field} inválida`);
+      }
     }
+    if (!s.provider?.name) p("falta provider.name");
     if (!/^eip155:(43114|43113)$/.test(s.network ?? "")) p("network debe ser eip155:43114 o eip155:43113");
     if (!ADDRESS.test(s.asset ?? "")) p("asset no es una dirección");
     if (s.kind === "mcp-store") {
@@ -89,8 +94,10 @@ export function validateDirectory(dir: Directory): string[] {
 /** Compara lo que pide el servidor (402) con lo que promete el directorio. */
 export function checkAccepts(service: Service, accepts: Accept[] | undefined): string[] {
   if (!accepts?.length) return ["el servidor no pidió pago (sin accepts)"];
-  const match = accepts.find((a) => a.network === service.network);
-  if (!match) return [`el servidor no acepta pago en ${service.network}`];
+  const inNetwork = accepts.filter((a) => a.network === service.network);
+  if (!inNetwork.length) return [`el servidor no acepta pago en ${service.network}`];
+  // La opción que firmaría un cliente: exact con el activo del directorio (no la primera de la red)
+  const match = inNetwork.find((a) => a.scheme === "exact" && a.asset?.toLowerCase() === service.asset.toLowerCase()) ?? inNetwork[0];
   const problems: string[] = [];
   if (match.scheme !== "exact") problems.push(`scheme ${match.scheme}, se esperaba exact`);
   if (match.asset?.toLowerCase() !== service.asset.toLowerCase()) problems.push(`asset ${match.asset} ≠ ${service.asset}`);
@@ -106,6 +113,8 @@ export async function probeService(service: Service): Promise<string[]> {
     const res = await fetch(service.url, {
       method: service.method ?? "GET",
       headers: { "user-agent": "sekisho-ops" },
+      // Sin seguir redirecciones: una URL del directorio no puede mandar al monitor a otro lado
+      redirect: "manual",
       signal: AbortSignal.timeout(15_000),
     });
     if (res.status !== 402) return [`HTTP ${res.status}, se esperaba 402`];

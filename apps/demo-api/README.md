@@ -58,6 +58,7 @@ npm run dev            # http://localhost:3000
 | `PRICE_USDC` | Price per call (default `0.01`) |
 | `DISTRIBUTE_*` | Distribution policy (see the SDK README) |
 | `RATE_LIMIT_PER_MINUTE` | Requests per minute per IP (default 60) |
+| `TRUST_PROXY` | Which header gives the client IP for that limit: `cloudflare` (default, only `CF-Connecting-IP`), `forwarded` (first `X-Forwarded-For`) or `none`. Only safe while the port is reachable through the tunnel alone; IPv6 addresses are grouped by /64 |
 | `METRICS` | `on` (default) or `off` for `GET /v1/metrics` |
 | `METRICS_OWN_WALLETS` | Comma-separated project wallets (tests); their payments are not counted as external. The demo merchant and operator are added automatically |
 | `METRICS_SYNC_SECONDS` / `METRICS_MAX_RANGE` | Poll interval (60) and blocks per `eth_getLogs` (2048, halved automatically if the RPC refuses) |

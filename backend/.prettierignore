@@ -1,0 +1,4 @@
+# Los contratos v3 ya están desplegados y verificados: su texto es parte de la metadata del bytecode
+# publicado. No se reformatean; cualquier cambio de formato va con la próxima versión (v4).
+contracts/SplitVault.sol
+contracts/SplitVaultFactory.sol

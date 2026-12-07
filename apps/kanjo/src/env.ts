@@ -121,9 +121,6 @@ if (!["batch", "each"].includes(mode)) {
 positiveNumber("DISTRIBUTE_MIN_USDC");
 positiveNumber("DISTRIBUTE_MAX_HOURS");
 positiveNumber("DISTRIBUTE_AGE_MIN_USDC");
-if (env.DISTRIBUTE_STALE_HOURS) {
-  console.warn("[kanjo] DISTRIBUTE_STALE_HOURS ya no se usa: nada debajo de DISTRIBUTE_AGE_MIN_USDC se reparte solo.");
-}
 positiveNumber("DISTRIBUTE_FEE_CHANGE_HOURS");
 positiveNumber("DISTRIBUTE_CHECK_MINUTES");
 positiveNumber("HISTORY_HOURS");
@@ -134,6 +131,9 @@ if (env.BACKUP && !["on", "off"].includes(env.BACKUP)) problems.push('BACKUP: de
 positiveNumber("BACKUP_KEEP");
 positiveNumber("BACKUP_HOURS");
 // Límites (paso 68): mensajes por persona en WhatsApp y tope diario de respuestas del agente (0 = sin tope)
+if (env.TRUST_PROXY && !["cloudflare", "forwarded", "none"].includes(env.TRUST_PROXY)) {
+  problems.push('TRUST_PROXY: debe ser "cloudflare", "forwarded" o "none"');
+}
 positiveNumber("WHATSAPP_MAX_MESSAGES");
 positiveNumber("WHATSAPP_WINDOW_MINUTES");
 if (env.AGENT_DAILY_MAX !== undefined && env.AGENT_DAILY_MAX !== "" && !/^\d+$/.test(env.AGENT_DAILY_MAX.trim())) {

@@ -3,7 +3,7 @@ import Layout from "../layouts/Layout.astro";
 import directory from "../../public/services.json";
 
 // El directorio sale de public/services.json (también servido en /services.json para agentes).
-// El monitor (ops/) verifica cada 30 min que cada servicio responda el 402 que aquí se promete.
+// El monitor (ops/) verifica en cada corrida (programada cada 30 min en GitHub Actions, que puede atrasarse) que cada servicio responda el 402 que aquí se promete.
 const GITHUB = "https://github.com/usainbluntmx/sekisho";
 const EXPLORER = { "eip155:43114": "https://snowtrace.io", "eip155:43113": "https://testnet.snowtrace.io" } as const;
 const NETWORK = { "eip155:43114": "Avalanche mainnet", "eip155:43113": "Avalanche Fuji" } as const;
@@ -58,7 +58,7 @@ const mcpSnippet = (url: string, price: string) => `{
 ---
 <Layout
   title="Sekisho — Services"
-  description="Paid APIs and MCP tools that charge with Sekisho: x402 payments in USDC on Avalanche, verified every 30 minutes."
+  description="Paid APIs and MCP tools that charge with Sekisho: x402 payments in USDC on Avalanche, checked by our monitor without paying."
 >
   <a class="skip" href="#main">Skip to content</a>
 
@@ -87,7 +87,7 @@ const mcpSnippet = (url: string, price: string) => `{
             <h1 class="h2">What agents can buy with Sekisho</h1>
             <p class="lead">
               Every service here is paid with x402 in USDC, per call or per order, and the money lands in the seller's
-              SplitVault. Our monitor checks each one every 30 minutes without paying: fixed-price services must still ask
+              SplitVault. Our monitor checks each one without paying (scheduled every 30 minutes on GitHub Actions, which can run late): fixed-price services must still ask
               for the price, network and vault listed here, and stores must still list products priced in USDC.
               Machine-readable at <a href="/services.json">/services.json</a>.
             </p>
@@ -160,8 +160,8 @@ const mcpSnippet = (url: string, price: string) => `{
           <p class="svc__desc">
             Start a paid API with <code>npm create @zero-two-labs/sekisho my-api -- --merchant 0xYourWallet</code>, then open a
             pull request adding it to <a href={`${GITHUB}/blob/main/apps/web/public/services.json`}>services.json</a>. We merge
-            it after checking that it answers a valid x402 payment request on Avalanche; from then on the monitor checks it
-            every 30 minutes.
+            it after checking that it answers a valid x402 payment request on Avalanche; from then on the monitor checks it on
+            every run.
           </p>
         </div>
       </div>

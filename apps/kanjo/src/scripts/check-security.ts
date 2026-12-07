@@ -12,7 +12,7 @@ process.env.NOTIFY_CHANNEL = "console";
 const { Hono } = await import("hono");
 const { db, backfillPayTokens } = await import("../db.js");
 const store = await import("../store.js");
-const { canonicalPath, canonicalPaths, limitBody, MAX_BODY_BYTES, pageSecurityHeaders, rateLimit, safeEqual, SIGNING_PAGE_CSP } = await import("../security.js");
+const { canonicalPath, canonicalPaths, clientIp, ipKey, limitBody, MAX_BODY_BYTES, pageSecurityHeaders, rateLimit, safeEqual, SIGNING_PAGE_CSP } = await import("../security.js");
 const outbox = await import("../outbox.js");
 
 let failures = 0;
@@ -125,6 +125,20 @@ console.log("─── Paso 65: rutas canónicas (x402 normaliza /api/pay; Hono 
   check("Ids y tokens con mayúsculas en otras rutas siguen funcionando", (await guarded("/pay/ABC123?t=xYz")).status === 200 && (await guarded("/wallet/AbC-_9")).status === 200);
   check("La raíz / sigue respondiendo", (await guarded("/")).status === 200);
   check("canonicalPath: decodifica, junta barras y quita la final", canonicalPath("//api/%70ay/") === "/api/pay" && canonicalPath("/") === "/");
+}
+
+console.log("─── Paso 69: de qué cabecera sale la IP (TRUST_PROXY) ───");
+{
+  const site = new Hono();
+  site.get("/ip/:mode", (c) => c.text(clientIp(c, c.req.param("mode"))));
+  const ip = async (mode: string, headers: Record<string, string>) => (await site.request(`/ip/${mode}`, { headers })).text();
+  const both = { "cf-connecting-ip": "1.1.1.1", "x-forwarded-for": "6.6.6.6, 10.0.0.1" };
+  check("cloudflare (por defecto): solo CF-Connecting-IP", (await ip("cloudflare", both)) === "1.1.1.1");
+  check("…un X-Forwarded-For inventado ya no elige la IP", (await ip("cloudflare", { "x-forwarded-for": "6.6.6.6" })) === "local");
+  check("forwarded: el primer X-Forwarded-For", (await ip("forwarded", both)) === "6.6.6.6");
+  check("none: ninguna cabecera", (await ip("none", both)) === "local");
+  check("IPv6 se agrupa por /64 (un hogar tiene millones de direcciones)", ipKey("2001:db8:abcd:12:1:2:3:4") === "2001:db8:abcd:12::/64" && ipKey("2001:db8::1") === "2001:db8:0:0::/64");
+  check("…y una IPv4 mapeada vuelve a IPv4", ipKey("::ffff:203.0.113.9") === "203.0.113.9" && ipKey("203.0.113.9") === "203.0.113.9");
 }
 
 console.log("─── Paso 65: cabeceras de seguridad en las páginas de firma ───");

@@ -22,7 +22,7 @@
 | Interop | [`interop/`](interop) | Pays a Sekisho endpoint with plain `@x402/fetch` and the official Python x402 client, in CI |
 | Demo API | [`apps/demo-api/`](apps/demo-api) | Public paid API on mainnet (x402, 0.01 USDC per call) at [sekisho-api.zerotwolabs.xyz](https://sekisho-api.zerotwolabs.xyz), plus free on-chain metrics |
 | Metrics | [`apps/web/src/pages/metrics.astro`](apps/web/src/pages/metrics.astro) | Live payments, volume, vaults and splits read from the chain: [sekisho.zerotwolabs.xyz/metrics](https://sekisho.zerotwolabs.xyz/metrics/) |
-| Services | [`apps/web/public/services.json`](apps/web/public/services.json) | Directory of paid APIs, MCP tools and MCP stores (Kanjō, paid per order) that charge with Sekisho, verified every 30 min: [sekisho.zerotwolabs.xyz/services](https://sekisho.zerotwolabs.xyz/services/) |
+| Services | [`apps/web/public/services.json`](apps/web/public/services.json) | Directory of paid APIs, MCP tools and MCP stores (Kanjō, paid per order) that charge with Sekisho, checked by the monitor without paying (scheduled every 30 min on GitHub Actions, which can run hours late): [sekisho.zerotwolabs.xyz/services](https://sekisho.zerotwolabs.xyz/services/) |
 
 ## How a payment flows
 
@@ -72,12 +72,12 @@ Deprecated factories on Fuji: v2 [`0x198F21AF47221bb06dAAf8e4F5eB46F9ba388807`](
 
 ## Security model
 
-- **Fee hard cap and 7-day delay:** `MAX_FEE_BPS = 1000` (10%) is enforced in the contract; not even the owner can exceed it. Every fee change is scheduled and applies 7 days later (`FEE_CHANGE_DELAY`). The fee is applied when funds are split, not when they are charged: calling `distribute()` before the deadline splits pending funds at the old rate, and the SDK's distributor does it automatically when it sees a scheduled increase. Current fee: 1.5%.
+- **Fee hard cap and 7-day delay:** `MAX_FEE_BPS = 1000` (10%) is enforced in the contract; not even the owner can exceed it. Every fee change is scheduled and applies 7 days later (`FEE_CHANGE_DELAY`). The fee is applied when funds are split, not when they are charged: calling `distribute()` before the deadline splits pending funds at the old rate, and the SDK's distributor does it automatically when it sees a scheduled increase, as long as splits can go through (a treasury that USDC refuses blocks every split; see [SECURITY.md](SECURITY.md)). Current fee: 1.5%.
 - **Permissionless, fixed-destination splits:** anyone can call `distribute()`, but funds can only go to the treasury and the merchant.
 - **No withdraw function:** everything that enters a vault can only leave through `distribute()`. Vaults reject native AVAX.
 - **Two-step merchant rotation:** only the current merchant can propose a new payout address and only that address can accept; anything pending is paid to the previous address first.
 - **Separated keys:** on mainnet, owner and treasury are a Safe 2-of-3 multisig; on Fuji they are two separate single-key wallets. The server's operator key settles payments and triggers splits but holds **no permissions** on the contracts.
-- **No lost payments:** a settled payment is always recorded, even if stock ran out (the order is flagged for refund). A per-order lock prevents double settlement; WhatsApp webhooks are deduplicated by message id.
+- **Payments are not lost:** a settled payment is recorded even if stock ran out or the order expired (it is flagged for the store). If the record fails right after settling, the payment is reconciled on start and every 5 min and the admin is told; if the settlement reports an error, Kanjō checks the chain to see whether the charge went through. In every case the money is already in the store's vault on-chain. A per-order lock prevents double settlement, the check before settling fails closed, and webhooks are deduplicated by message id.
 
 ## Quickstart
 

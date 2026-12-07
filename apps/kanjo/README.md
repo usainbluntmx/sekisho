@@ -247,6 +247,7 @@ Every variable is documented in [`.env.example`](.env.example). The service chec
 | `MIN_ORDER_USDC` | no | Minimum order total in USDC. Default 0.50 on mainnet (below ~0.38 the 1.5% fee does not cover the gas of settling and splitting) and none on Fuji. `0` turns it off |
 | `TELEGRAM_CHANNEL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` | for Telegram | Turns on `/telegram/webhook`, the bot token from BotFather, and the webhook secret |
 | `TELEGRAM_MAX_MESSAGES`, `TELEGRAM_WINDOW_MINUTES` | no | Messages per person per window (default 20 per 10 min) |
+| `TRUST_PROXY` | no | Which header gives the client IP for the per-IP limits: `cloudflare` (default, only `CF-Connecting-IP`), `forwarded` (first `X-Forwarded-For`, behind another proxy that rewrites it) or `none`. It is only safe while the app's port is reachable through the tunnel alone; IPv6 addresses are grouped by /64 |
 | `WHATSAPP_MAX_MESSAGES`, `WHATSAPP_WINDOW_MINUTES` | no | The same limit on WhatsApp (default 20 per 10 min) |
 | `AGENT_DAILY_MAX` | no | Most agent replies per UTC day across all channels and stores (default 2000, `0` = no cap). Past it, customers get a "busy, try later" reply and the admin one notice that day |
 | `BACKUP`, `BACKUP_HOURS`, `BACKUP_KEEP`, `BACKUP_DIR` | no | Database backups: on by default, one checked copy every 24 h, the last 7 kept, in `data/backups` unless `BACKUP_DIR` says otherwise. See [Backups](#backups) |
@@ -263,7 +264,7 @@ Every variable is documented in [`.env.example`](.env.example). The service chec
 | `npm run telegram:setup` | Register the Telegram webhook and command menu, and print each store's link (`--info`, `--links`, `--commands`) |
 | `npm run store:profile` | Show, preview and save a store's business profile |
 | `npm run typecheck` | TypeScript check |
-| `npm run db:check` | Runs a test order through the store database (catalog, order, payment) |
+| `npm run db:check` | Runs a test order (catalog, order, simulated payment) on a temporary copy of the database; the real one is never touched |
 | `npm run pay:check` | Shows the payment quote (vault, amount, network) of the latest pending order |
 | `npm run test:webhook` | Simulates a signed WhatsApp webhook |
 | `npm run voice:check` | Checks the ElevenLabs configuration |

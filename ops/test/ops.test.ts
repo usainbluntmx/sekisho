@@ -209,7 +209,7 @@ test("una alerta abierta no se da por resuelta si su fuente falló (SEKISHO-BUG-
 
   // Cada fuente cubre solo lo suyo
   assert.deepEqual(blindedPrefixes([{ key: `balance:avalanche:${OPX}` }]), [`avax:avalanche:${OPX.toLowerCase()}`]);
-  assert.deepEqual(blindedPrefixes([{ key: "metrics" }, { key: "ci" }, { key: "services" }]), ["metrics:", "ci:", "service:"]);
+  assert.deepEqual(blindedPrefixes([{ key: "metrics" }, { key: "ci" }, { key: "services" }]), ["metrics:", "stale:", "ci:", "service:"]);
   assert.deepEqual(blindedPrefixes([{ key: "services:file" }]), ["service:"]);
 });
 

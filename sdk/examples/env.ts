@@ -10,10 +10,15 @@ export const network: SekishoNetwork = (() => {
   return value as SekishoNetwork;
 })();
 
-/** Vendedor de los ejemplos (por defecto, el de demo). */
-export const MERCHANT: Address = getAddress(
-  process.env.MERCHANT_ADDRESS || "0xAdc41EBCd5e6cBaC36B688a1c447262A17c56dae"
-);
+/**
+ * Vendedor de los ejemplos. En Fuji, por defecto el de demo; en mainnet es obligatorio: si faltara,
+ * quien corra un ejemplo cobraría USDC real a la wallet de demo en vez de a la suya.
+ */
+export const MERCHANT: Address = (() => {
+  const value = process.env.MERCHANT_ADDRESS;
+  if (!value && network === "avalanche") throw new Error("Falta MERCHANT_ADDRESS en sdk/.env (en mainnet no hay vendedor por defecto)");
+  return getAddress(value || "0xAdc41EBCd5e6cBaC36B688a1c447262A17c56dae");
+})();
 
 /** Llave privada obligatoria desde sdk/.env. */
 export function requireKey(name: string): Hex {

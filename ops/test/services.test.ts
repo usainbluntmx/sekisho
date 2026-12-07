@@ -23,6 +23,14 @@ test("el validador detecta entradas mal formadas", () => {
   assert.match(problems, /priceUsdc inválido/);
 });
 
+test("paso 69: docs y provider.url deben ser https (un javascript: sería un link ejecutable en el sitio)", () => {
+  const bad = structuredClone(directory);
+  bad.services[0] = { ...bad.services[0], docs: "javascript:alert(1)", provider: { name: "X", url: "http://x.example" } };
+  const problems = validateDirectory(bad).join(" | ");
+  assert.match(problems, /docs debe ser https/);
+  assert.match(problems, /provider\.url debe ser https/);
+});
+
 test("checkAccepts compara precio, red, USDC y payTo con lo prometido", () => {
   const ok = { scheme: "exact", network: http.network, asset: http.asset.toLowerCase(), amount: "10000", payTo: http.payTo };
   assert.deepEqual(checkAccepts(http, [ok]), []);
@@ -30,6 +38,8 @@ test("checkAccepts compara precio, red, USDC y payTo con lo prometido", () => {
   assert.match(checkAccepts(http, [{ ...ok, payTo: "0x000000000000000000000000000000000000dEaD" }]).join(), /payTo/);
   assert.match(checkAccepts(http, [{ ...ok, network: "eip155:8453" }]).join(), /no acepta pago en eip155:43114/);
   assert.match(checkAccepts(http, []).join(), /no pidió pago/);
+  // Paso 69: una opción señuelo primero (otro token) no tapa la de USDC, que es la que firmaría un cliente
+  assert.deepEqual(checkAccepts(http, [{ ...ok, asset: "0x000000000000000000000000000000000000bEEF", amount: "1" }, ok]), []);
 });
 
 test("probeService lee el 402 real de un servidor HTTP sin pagar", async () => {
