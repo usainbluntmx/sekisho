@@ -134,6 +134,9 @@ positiveNumber("BACKUP_HOURS");
 if (env.TRUST_PROXY && !["cloudflare", "forwarded", "none"].includes(env.TRUST_PROXY)) {
   problems.push('TRUST_PROXY: debe ser "cloudflare", "forwarded" o "none"');
 }
+if (env.PRIVACY_URL?.trim() && !/^https:\/\/[^\s]+$/.test(env.PRIVACY_URL.trim())) {
+  problems.push("PRIVACY_URL: debe ser una URL https (el enlace al aviso de privacidad)");
+}
 positiveNumber("WHATSAPP_MAX_MESSAGES");
 positiveNumber("WHATSAPP_WINDOW_MINUTES");
 if (env.AGENT_DAILY_MAX !== undefined && env.AGENT_DAILY_MAX !== "" && !/^\d+$/.test(env.AGENT_DAILY_MAX.trim())) {

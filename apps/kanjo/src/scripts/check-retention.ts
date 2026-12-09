@@ -71,19 +71,79 @@ check("Conversaciones de más de 30 días → borradas; las recientes se quedan"
 check("Pedido cancelado de hace 120 días sin pago → borrado (con sus partidas)", !store.getOrder(oldCancelled.id) && !db.prepare("SELECT 1 FROM order_items WHERE order_id = ?").get(oldCancelled.id));
 check("Pedido cancelado con un pago registrado → se conserva", Boolean(store.getOrder(oldCancelledPaid.id)));
 check("Pedido cancelado reciente → se conserva", Boolean(store.getOrder(recentCancelled.id)));
-check("Pedido pagado (aunque tenga más de un año) → se conserva siempre", Boolean(store.getOrder(oldPaid.id)));
+check("Pedido pagado de más de un año → se conserva (el registro de ventas dura 5 años)", Boolean(store.getOrder(oldPaid.id)));
 check("Avisos enviados de más de 30 días → borrados; los pendientes no", r.notices === 1 && Boolean(db.prepare("SELECT 1 FROM outbox WHERE dedupe_key = 'pendiente'").get()));
 check("Vistas previas de catálogo de más de 7 días → borradas; las recientes no", r.catalogPreviews === 1 && Boolean(db.prepare("SELECT 1 FROM catalog_imports WHERE id = 'prev-nueva'").get()));
 check("Links de wallet usados de más de 30 días → borrados; los abiertos no", r.walletLinks === 1 && Boolean(wl.getWalletLink(openLink.token)));
 const again = applyRetention();
 check("Correr la limpieza otra vez no borra nada más", Object.values(again).every((n) => n === 0));
 
-console.log("─── /olvidarme ───");
+console.log("─── Plazos del aviso de privacidad (paso 70) ───");
+{
+  db.prepare("INSERT INTO feedback (customer_id, text, created_at) VALUES ('5215550001', 'viejo', datetime('now', '-800 days'))").run();
+  db.prepare("INSERT INTO feedback (customer_id, text) VALUES ('5215550001', 'nuevo')").run();
+  // Pedido pagado de hace 6 años, con pago y reembolso: se va entero
+  const ancient = order();
+  store.markOrderPaid(ancient.id, "0xantiguo");
+  db.prepare("INSERT INTO refunds (tx, order_id, store_id, amount_atomic, from_address, to_address) VALUES ('0xreemb', ?, 'cafe-kanjo', 1, '0x1', '0x2')").run(ancient.id);
+  db.prepare("UPDATE orders SET created_at = datetime('now', '-2200 days') WHERE id = ?").run(ancient.id);
+  // Cliente inactivo 3 años con un pedido de hace 3 años; otro inactivo sin pedidos; otro activo
+  store.upsertCustomer("5215550002", "Beto");
+  const betoOrder = store.createOrder("cafe-kanjo", "5215550002", [{ productId, quantity: 1 }]).order;
+  store.markOrderPaid(betoOrder.id, "0xbeto");
+  db.prepare("UPDATE orders SET created_at = datetime('now', '-1100 days') WHERE id = ?").run(betoOrder.id);
+  store.upsertCustomer("5215550003", "Caro");
+  db.prepare("UPDATE customers SET created_at = datetime('now', '-1100 days') WHERE wa_id IN ('5215550002', '5215550003')").run();
+  store.upsertCustomer("5215550004", "Dani");
+  db.prepare("UPDATE customers SET created_at = datetime('now', '-1100 days') WHERE wa_id = '5215550004'").run();
+  saveExchange("5215550004", "sigo aquí", "hola"); // conversación reciente = activo
+
+  const p = applyRetention();
+  check("Comentarios de más de 2 años → borrados; los recientes no", p.feedback === 1 && Boolean(db.prepare("SELECT 1 FROM feedback WHERE text = 'nuevo'").get()));
+  check(
+    "Pedido de más de 5 años → borrado con su pago y su reembolso",
+    p.oldOrders === 1 && !store.getOrder(ancient.id) && !db.prepare("SELECT 1 FROM payments WHERE order_id = ?").get(ancient.id) && !db.prepare("SELECT 1 FROM refunds WHERE order_id = ?").get(ancient.id)
+  );
+  check("Pedido pagado de hace 400 días → se conserva (dentro de los 5 años)", Boolean(store.getOrder(oldPaid.id)));
+  const betoNow = store.getOrder(betoOrder.id)?.order.customer_wa_id ?? "";
+  check(
+    "Cliente inactivo 2+ años con pedidos → su identificador desaparece y el pedido queda con uno anónimo",
+    !db.prepare("SELECT 1 FROM customers WHERE wa_id = '5215550002'").get() && /^anon-[0-9a-f]{16}$/.test(betoNow)
+  );
+  check("Cliente inactivo sin pedidos → borrado", !db.prepare("SELECT 1 FROM customers WHERE wa_id = '5215550003'").get());
+  check("Cliente viejo pero con conversación reciente → se conserva", Boolean(db.prepare("SELECT 1 FROM customers WHERE wa_id = '5215550004'").get()));
+  check("Ana (alta reciente) → se conserva", Boolean(db.prepare("SELECT 1 FROM customers WHERE wa_id = '5215550001'").get()));
+  check("Se contaron 2 clientes inactivos y una segunda pasada no toca a los anónimos", p.inactiveCustomers === 2 && applyRetention().inactiveCustomers === 0);
+}
+
+console.log("─── Aviso de privacidad en el chat (paso 70) ───");
 const { handleMessage } = await import("../bot.js");
+const privacy = await import("../privacy.js");
 const said: string[] = [];
 const send = async (_to: string, text: string) => {
   said.push(text);
 };
+{
+  said.length = 0;
+  await handleMessage({ from: "5215557777", name: "Eva", type: "text", text: "/privacidad" }, send);
+  check(
+    "Primer mensaje → aviso simplificado con responsable, datos, finalidades, /olvidarme y enlace al aviso completo",
+    said.length === 2 && /Aviso de privacidad simplificado/.test(said[0]) && /Zero Two Labs/.test(said[0]) && /07089/.test(said[0]) && /\/olvidarme/.test(said[0]) && said[0].includes(privacy.PRIVACY_URL)
+  );
+  said.length = 0;
+  await handleMessage({ from: "5215557777", name: "Eva", type: "text", text: "/privacidad" }, send);
+  check("Ya visto → no se repite solo; /privacidad lo vuelve a mostrar a pedido", said.length === 1 && /Aviso de privacidad simplificado/.test(said[0]));
+  db.prepare("UPDATE customers SET privacy_notice = '2026-01' WHERE wa_id = '5215557777'").run();
+  said.length = 0;
+  await handleMessage({ from: "5215557777", name: "Eva", type: "text", text: "/olvidarme" }, send);
+  check("Versión nueva del aviso → se muestra otra vez en el siguiente mensaje", said.length === 2 && /simplificado/.test(said[0]) && /olvidarme confirmo/.test(said[1]));
+  check("El canal de voz web no recibe el aviso en el chat (va en la página)", privacy.takePrivacyNotice("web-abc") === false);
+  said.length = 0;
+  await handleMessage({ from: "5215558888", name: "Sin tienda", type: "text", text: "/olvidarme" }, send);
+  check("/olvidarme funciona aunque el cliente no haya abierto ninguna tienda", /olvidarme confirmo/.test(said.at(-1) ?? ""));
+}
+
+console.log("─── /olvidarme ───");
 await handleMessage({ from: "5215550001", name: "Ana", type: "text", text: "/olvidarme" }, send);
 check("/olvidarme explica qué se borra y qué se conserva, y pide confirmar", /conversación y tu nombre[\s\S]*pedidos se conservan[\s\S]*\/olvidarme confirmo/.test(said.at(-1) ?? "") && getHistory("5215550001").length === 2);
 await handleMessage({ from: "5215550001", name: "Ana", type: "text", text: "/olvidarme confirmo" }, send);

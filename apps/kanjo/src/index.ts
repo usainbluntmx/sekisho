@@ -29,7 +29,7 @@ import { kanjoStatus } from "./status.js";
 import { startRpcHealthCheck } from "./rpc-health.js";
 import { registerMcp, MCP_PATH } from "./mcp.js";
 import { startOutboxWorker } from "./outbox.js";
-import { expireStaleDrafts, skipsChatLimit } from "./onboarding.js";
+import { expireStaleDrafts, notifyTermsUpdate, onboardingEnabled, skipsChatLimit } from "./onboarding.js";
 import { expireOrders, listStores, orderTtlMinutes } from "./store.js";
 import { isSettling, settlementsInFlight } from "./settlement-guard.js";
 import { reconcileRecordedPayments } from "./order-payment.js";
@@ -289,11 +289,12 @@ setInterval(() => pruneInbox(), 24 * 60 * 60 * 1000).unref();
 function sweepOldData(): void {
   try {
     const r = applyRetention();
-    const total = r.conversations + r.catalogPreviews + r.cancelledOrders + r.notices + r.walletLinks;
+    const total = Object.values(r).reduce((a, b) => a + b, 0);
     if (total) {
       console.log(
         `[retención] Borrados: ${r.conversations} mensajes de conversación, ${r.catalogPreviews} vistas previas, ` +
-          `${r.cancelledOrders} pedidos cancelados, ${r.notices} avisos y ${r.walletLinks} links de wallet`
+          `${r.cancelledOrders} pedidos cancelados, ${r.notices} avisos, ${r.walletLinks} links de wallet, ` +
+          `${r.feedback} comentarios, ${r.oldOrders} pedidos de más de 5 años y ${r.inactiveCustomers} clientes inactivos`
       );
     }
   } catch (error) {
@@ -313,6 +314,16 @@ function sweepStaleDrafts(): void {
   }
 }
 sweepStaleDrafts();
+
+// Paso 70: los dueños con términos de una versión anterior reciben un aviso (una sola vez por versión)
+if (onboardingEnabled()) {
+  try {
+    const sent = notifyTermsUpdate();
+    if (sent) console.log(`[alta] Aviso de términos nuevos para ${sent} tienda(s)`);
+  } catch (error) {
+    console.error("[alta] No se pudo avisar de los términos nuevos:", error);
+  }
+}
 setInterval(sweepStaleDrafts, 24 * 60 * 60 * 1000).unref();
 
 // Buzón: reprocesar los mensajes que quedaron pendientes si el proceso se detuvo

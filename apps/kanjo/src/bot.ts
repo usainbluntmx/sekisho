@@ -5,6 +5,7 @@ import { runAgent } from "./agent.js";
 import { handleMerchant } from "./onboarding.js";
 import { recordFeedback } from "./feedback.js";
 import { customerReply, storeMessage } from "./relay.js";
+import { privacyNotice, takePrivacyNotice } from "./privacy.js";
 
 
 /** Lo que se le pasa al agente de un solo mensaje (protege el gasto); el alta recibe el texto completo. */
@@ -37,6 +38,23 @@ export async function handleMessage(msg: ChatMessage, reply: Reply): Promise<voi
   }
 
   upsertCustomer(msg.from, msg.name);
+
+  // Aviso de privacidad (paso 70): con el primer mensaje y cada vez que cambia su versión
+  if (takePrivacyNotice(msg.from)) await reply(msg.from, privacyNotice());
+
+  // Privacidad: funcionan siempre, aunque el cliente todavía no haya abierto ninguna tienda
+  const lowerText = msg.text.trim().toLowerCase();
+  if (lowerText === "/privacidad") return reply(msg.from, privacyNotice());
+  if (lowerText === "/olvidarme") {
+    return reply(
+      msg.from,
+      "Puedo borrar tu conversación y tu nombre. Tus pedidos se conservan (son el registro de venta de la tienda), pero sin tu nombre.\n\nSi estás de acuerdo, escribe: */olvidarme confirmo*"
+    );
+  }
+  if (lowerText === "/olvidarme confirmo") {
+    forgetCustomer(msg.from);
+    return reply(msg.from, "Listo: borré tu conversación y tu nombre 🙂 Si vuelves a escribir, empezamos de cero.");
+  }
 
   // Comentarios (/feedback <texto>): funcionan en cualquier momento, también a mitad del alta de una tienda
   const feedback = msg.text.trim().match(/^\/feedback(?:@\w+)?(?:\s+([\s\S]*))?$/i);
@@ -76,19 +94,6 @@ export async function handleMessage(msg: ChatMessage, reply: Reply): Promise<voi
   // "/start" sin tienda (abrir el bot directo): saludo con la tienda actual, sin gastar una llamada al agente
   if (msg.text.trim().toLowerCase() === "/start") {
     return reply(msg.from, withBanner(`¡Hola! Estás con *${store.name}* 🙂 ¿En qué te ayudo?`));
-  }
-
-  // Privacidad: el cliente puede pedir que se borre su conversación y su nombre
-  const lowerText = msg.text.trim().toLowerCase();
-  if (lowerText === "/olvidarme") {
-    return reply(
-      msg.from,
-      "Puedo borrar tu conversación y tu nombre. Tus pedidos se conservan (son el registro de venta de la tienda), pero sin tu nombre.\n\nSi estás de acuerdo, escribe: */olvidarme confirmo*"
-    );
-  }
-  if (lowerText === "/olvidarme confirmo") {
-    forgetCustomer(msg.from);
-    return reply(msg.from, "Listo: borré tu conversación y tu nombre 🙂 Si vuelves a escribir, empezamos de cero.");
   }
 
   // Comando de soporte: reinicia la conversación

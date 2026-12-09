@@ -3,6 +3,7 @@ import { itemLabel } from "../units.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { formatUsdc } from "../money.js";
+import { PRIVACY_URL } from "../privacy.js";
 
 /** Huella del bundle del checkout: cambia en cada build, así el navegador no usa una versión vieja. */
 const CHECKOUT_JS_VERSION = (() => {
@@ -46,9 +47,11 @@ export function layout(title: string, body: string): string {
     .no-wallet p { margin: 0 0 12px; }
     .btn-link { display: block; box-sizing: border-box; width: 100%; padding: 14px; border-radius: 12px; background: #e84142; color: #fff; font-size: 16px; font-weight: 600; text-align: center; text-decoration: none; }
     button.btn-outline { margin-top: 10px; background: #fff; color: #1a1a1a; border: 1px solid #ddd; }
+    .legal { text-align: center; font-size: 12px; color: #888; margin: 16px 0; }
+    .legal a { color: #888; }
   </style>
 </head>
-<body><main>${body}</main></body>
+<body><main>${body}<p class="legal"><a href="${escapeHtml(PRIVACY_URL)}" target="_blank" rel="noopener noreferrer">Aviso de privacidad</a></p></main></body>
 </html>`;
 }
 

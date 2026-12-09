@@ -174,6 +174,16 @@ console.log("─── Paso 65: la página de voz no arma HTML con texto del age
   check("Ya no usa innerHTML y solo enlaza links de pago de este sitio", !script.includes("innerHTML") && script.includes('location.origin + "/pay/"'));
 }
 
+console.log("─── Paso 70: enlace al aviso de privacidad en las páginas ───");
+{
+  const { renderVoicePage } = await import("../web/voice-page.js");
+  const { layout } = await import("../web/checkout-page.js");
+  const { PRIVACY_URL } = await import("../privacy.js");
+  const voice = renderVoicePage({ store: { id: "t", name: "T", merchant_address: "0x0", profile: {} as never, status: "published", owner: null, contact: null }, products: [], voice: false });
+  check("La página de voz enlaza el aviso y dice que habla con una IA", voice.includes(`href="${PRIVACY_URL}"`) && /inteligencia artificial/.test(voice));
+  check("Las páginas de pago y de firma de wallet enlazan el aviso", layout("x", "<p>y</p>").includes(`href="${PRIVACY_URL}"`));
+}
+
 db.close();
 cleanup();
 

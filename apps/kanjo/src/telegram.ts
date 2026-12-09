@@ -145,6 +145,7 @@ export const CUSTOMER_COMMANDS = [
   { command: "vender", description: "Abrir tu tienda o entrar a su panel" },
   { command: "reiniciar", description: "Borrar la conversación y empezar de nuevo" },
   { command: "olvidarme", description: "Borrar tu conversación y tu nombre" },
+  { command: "privacidad", description: "Ver el aviso de privacidad" },
   { command: "feedback", description: "Mandarnos un comentario o una idea" },
   { command: "responder", description: "Responderle a una tienda: /responder <pedido> <texto>" },
 ];
@@ -173,6 +174,7 @@ export const OWNER_COMMANDS = [
   { command: "reembolso", description: "Devolverle su dinero a un cliente" },
   { command: "wallet", description: "Firmar tu wallet o cambiarla por otra" },
   { command: "enviar", description: "Mandar tu borrador a revisión" },
+  { command: "terminos", description: "Leer y aceptar los términos vigentes" },
   { command: "salir", description: "Salir del panel al chat normal" },
   ...CUSTOMER_COMMANDS.filter((c) => c.command !== "vender"),
 ];

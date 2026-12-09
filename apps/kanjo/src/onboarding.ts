@@ -51,6 +51,7 @@ import { formatUsdc } from "./money.js";
 import { refreshOwnerMenu, storeLink, telegramUsername } from "./telegram.js";
 import { recordRefund, refundableOrders, refundInfo } from "./refunds.js";
 import { NETWORK_CONFIG } from "./network.js";
+import { PRIVACY_URL } from "./privacy.js";
 import {
   applyWalletChange,
   createWalletLink,
@@ -214,17 +215,25 @@ export function skipsChatLimit(from: string, text?: string, type?: string): bool
 // ─────────────── Textos ───────────────
 
 /** Lo que el comerciante acepta antes de mandar su tienda a revisión (cambia la versión si cambia el texto). */
-export const TERMS_VERSION = "2026-11";
-export const TERMS_TEXT = [
-  "Antes de mandarla a revisión, confirma que estás de acuerdo:",
-  "",
+export const TERMS_VERSION = "2026-12";
+/** Las viñetas de los términos (las mismas al enviar a revisión y al aceptar una versión nueva con /terminos). */
+const TERMS_POINTS = [
   "• Tus clientes te pagan en *USDC en Avalanche*, directo a un contrato (vault) a tu nombre. Kanjō nunca guarda tu dinero.",
   "• De cada venta, el contrato te reparte el *98.5 %* a tu wallet y el *1.5 %* es la comisión de Sekisho. Los repartos se hacen por lotes.",
   "• Convertir tu USDC a pesos (o a tu moneda) y tus impuestos *te corresponden a ti*, con el exchange o servicio que prefieras.",
   "• Tú atiendes a tus clientes: entregas, cambios y reembolsos (un reembolso lo mandas tú desde tu wallet).",
   "• Cuida el acceso a tu wallet y a esta cuenta de chat: con ellos se administra tu tienda.",
+  `• Aceptas el aviso de privacidad (${PRIVACY_URL}), incluido el tratamiento de tu wallet, tus ventas y tus repartos.`,
+  "• Los datos de tus clientes que recibas por Kanjō los usarás solo para atender sus pedidos. Si los guardas o usas fuera de Kanjō, cumplirás por tu cuenta la ley de protección de datos, incluido tener tu propio aviso de privacidad.",
+];
+export const TERMS_TEXT = ["Antes de mandarla a revisión, confirma que estás de acuerdo:", "", ...TERMS_POINTS, "", "Si estás de acuerdo, escribe: */enviar acepto*"].join("\n");
+/** Para tiendas que aceptaron una versión anterior (paso 70). */
+export const TERMS_UPDATE_TEXT = [
+  `Actualizamos los términos de Kanjō (versión ${TERMS_VERSION}) para incluir el aviso de privacidad. Esto es lo que aceptas:`,
   "",
-  "Si estás de acuerdo, escribe: */enviar acepto*",
+  ...TERMS_POINTS,
+  "",
+  "Si estás de acuerdo, escribe: */terminos acepto*",
 ].join("\n");
 
 const STATUS_LABEL: Record<Store["status"], string> = {
@@ -421,6 +430,9 @@ async function panel(store: Store): Promise<string> {
     `Al pagar, tu cliente lee: "${fulfillmentLine(store.profile)}"`,
   ];
   if (store.status === "published") lines.push(`\nTu link para compartir:\n${await linkFor(store)}`);
+  if (store.status !== "draft" && termsAccepted(store.id) !== TERMS_VERSION) {
+    lines.push("\n⚠️ Actualizamos los términos y el aviso de privacidad: revísalos y acéptalos con /terminos");
+  }
   lines.push(
     "",
     "/probar — habla con tu tienda como cliente",
@@ -629,7 +641,7 @@ async function handleAdmin(text: string): Promise<string[] | null> {
  * Comandos del panel que también valen desde el modo cliente (por ejemplo tras /probar): el menú «/»
  * del dueño siempre los muestra, así que tocarlos abre el panel en lugar de llegarle al agente.
  */
-const PANEL_COMMANDS = new Set(["/probar", "/agregar", "/quitar", "/productos", "/perfil", "/ventas", "/wallet", "/reembolso", "/enviar"]);
+const PANEL_COMMANDS = new Set(["/probar", "/agregar", "/quitar", "/productos", "/perfil", "/ventas", "/wallet", "/reembolso", "/enviar", "/terminos"]);
 
 export async function handleMerchant(from: string, text: string): Promise<string[] | null> {
   if (!onboardingEnabled()) return null;
@@ -692,6 +704,13 @@ export async function handleMerchant(from: string, text: string): Promise<string
   if (store && message.startsWith("/")) {
     if (lower === "/reembolso" || lower.startsWith("/reembolso ")) return [await refundCommand(store, message)];
     if (lower === "/quitar" || lower.startsWith("/quitar ")) return [removeProduct(store, message.slice("/quitar".length).trim())];
+    if (lower === "/terminos") {
+      return [termsAccepted(store.id) === TERMS_VERSION ? `Ya aceptaste los términos vigentes (versión ${TERMS_VERSION}) 🙂 Aviso de privacidad: ${PRIVACY_URL}` : TERMS_UPDATE_TEXT];
+    }
+    if (lower === "/terminos acepto") {
+      acceptTerms(store.id);
+      return [`✅ Listo: aceptaste los términos (versión ${TERMS_VERSION}). Gracias 🙂`, await panel(getStore(store.id)!)];
+    }
     const accepted = lower === "/enviar acepto";
     switch (accepted ? "/enviar" : lower) {
       case "/probar":
@@ -1021,6 +1040,22 @@ export async function onWalletVerified(link: WalletLink): Promise<{ ok: boolean;
 
 function acceptTerms(storeId: string): void {
   db.prepare("UPDATE stores SET terms_version = ?, terms_accepted_at = datetime('now') WHERE id = ?").run(TERMS_VERSION, storeId);
+}
+
+/**
+ * Avisa una sola vez a los dueños de tiendas en revisión o publicadas que aceptaron una versión anterior
+ * de los términos (la clave del aviso lleva la versión). Sus tiendas siguen vendiendo mientras tanto.
+ */
+export function notifyTermsUpdate(): number {
+  const stale = db
+    .prepare("SELECT id, name, owner FROM stores WHERE status != 'draft' AND owner IS NOT NULL AND (terms_version IS NULL OR terms_version != ?)")
+    .all(TERMS_VERSION) as { id: string; name: string; owner: string }[];
+  let sent = 0;
+  for (const s of stale) {
+    const body = `📄 Actualizamos los términos de Kanjō y publicamos el aviso de privacidad (${PRIVACY_URL}). Tu tienda *${s.name}* sigue vendiendo como siempre; revísalos y acéptalos desde tu panel con /terminos.`;
+    if (enqueueNotification(`terms:${TERMS_VERSION}:${s.id}`, s.owner, body)) sent++;
+  }
+  return sent;
 }
 
 /** Versión aceptada, o null si nunca los aceptó. */

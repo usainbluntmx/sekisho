@@ -1,5 +1,6 @@
 import type { Product, Store } from "../store.js";
 import { priceLabel } from "../units.js";
+import { PRIVACY_URL } from "../privacy.js";
 
 function escapeHtml(value: string): string {
   return value
@@ -85,6 +86,8 @@ export function renderVoicePage({ store, products, voice }: { store: Store; prod
     form button { padding:0 14px; border:0; border-radius:12px; background:var(--ink); color:#fff; font:inherit; cursor:pointer; }
     .status { font-size:13px; color:var(--muted); min-height:18px; margin-top:6px; }
     label.toggle { font-size:13px; color:var(--muted); display:flex; gap:6px; align-items:center; margin-top:4px; }
+    .legal { text-align:center; font-size:12px; color:var(--muted); margin:16px 0; }
+    .legal a { color:var(--muted); }
   </style>
 </head>
 <body>
@@ -110,6 +113,7 @@ export function renderVoicePage({ store, products, voice }: { store: Store; prod
       <div class="status" id="status"></div>
     </div>
   </main>
+  <p class="legal">Hablas con un agente de inteligencia artificial. <a href="${escapeHtml(PRIVACY_URL)}" target="_blank" rel="noopener noreferrer">Aviso de privacidad</a></p>
   <script>
   (() => {
     const log = document.getElementById("log");

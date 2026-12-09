@@ -18,7 +18,7 @@ globalThis.fetch = (async () =>
 
 const { db } = await import("../db.js");
 const store = await import("../store.js");
-const { handleMerchant, slugFor, skipsChatLimit, expireStaleDrafts, termsAccepted, TERMS_VERSION } = await import("../onboarding.js");
+const { handleMerchant, slugFor, skipsChatLimit, expireStaleDrafts, termsAccepted, TERMS_VERSION, notifyTermsUpdate } = await import("../onboarding.js");
 const { parseCatalogLines } = await import("../catalog-lines.js");
 const { enqueueOrderPaid } = await import("../notify.js");
 const wl = await import("../wallet-link.js");
@@ -145,7 +145,8 @@ check("Pedido de /probar en un borrador → el link no cobra (tienda no publicad
   // Paso 62: el modo cliente se nota y se sale fácil
   const { handleMessage, TESTING_BANNER } = await import("../bot.js");
   const got: string[] = [];
-  const collect = async (_to: string, text: string) => void got.push(text);
+  // El aviso de privacidad (paso 70) llega antes con el primer mensaje de cada quien; aquí no cuenta
+  const collect = async (_to: string, text: string) => void (text.includes("Aviso de privacidad simplificado") || got.push(text));
   await handleMessage({ from: PEPE, name: "Pepe", type: "text", text: "/start" }, collect);
   await handleMessage({ from: PEPE, name: "Pepe", type: "text", text: "/reiniciar" }, collect);
   check("Probando su tienda, el saludo y /reiniciar traen el recordatorio de modo cliente", got.length === 2 && got.every((t) => t.endsWith(TESTING_BANNER)));
@@ -164,6 +165,7 @@ console.log("─── Revisión ───");
 await say(PEPE, "/vender");
 const terms = (await say(PEPE, "/enviar"))!;
 check("/enviar primero muestra las responsabilidades (USDC, 1.5 %, conversión e impuestos, reembolsos)", /98\.5 %[\s\S]*1\.5 %[\s\S]*impuestos[\s\S]*reembolso[\s\S]*\/enviar acepto/.test(terms) && pepeStore().status === "draft");
+check("Los términos incluyen el aviso de privacidad y el cuidado de los datos de sus clientes (paso 70)", /aviso de privacidad \(https:\/\/[^)]+\/privacidad\)[\s\S]*datos de tus clientes/.test(terms));
 check("/enviar acepto → en revisión, con los términos registrados", /Enviada/.test((await say(PEPE, "/enviar acepto"))!) && pepeStore().status === "pending" && termsAccepted(pepeStore().id) === TERMS_VERSION);
 const review = outbox("store-review:");
 check("Al administrador le llega el resumen con wallet, productos y /aprobar", review?.recipient === ADMIN && review.body.includes(`${pepeWallet.address} (✅ firmada)`) && review.body.includes(`Términos: ✅ aceptados (${TERMS_VERSION})`) && /Arrachera/.test(review.body) && review.body.includes(`/aprobar ${draft.id}`));
@@ -186,6 +188,16 @@ check("Ya publicada, el mismo pedido sí se puede cobrar", blockReason(probe.id,
 // Se quita para no alterar los conteos de pedidos pendientes de las pruebas siguientes
 db.prepare("DELETE FROM order_items WHERE order_id = ?").run(probe.id);
 db.prepare("DELETE FROM orders WHERE id = ?").run(probe.id);
+{
+  // Paso 70: una tienda publicada con términos de una versión anterior
+  db.prepare("UPDATE stores SET terms_version = '2026-11' WHERE id = ?").run(draft.id);
+  check("Términos viejos → el panel pide aceptarlos con /terminos", /Actualizamos los términos[\s\S]*\/terminos/.test((await say(PEPE, "/vender"))!));
+  check("Al arrancar se avisa una sola vez a su dueño", notifyTermsUpdate() === 1 && notifyTermsUpdate() === 0 && outbox(`terms:${TERMS_VERSION}:`)?.recipient === PEPE);
+  check("/terminos muestra la versión nueva y pide /terminos acepto", /versión 2026-12[\s\S]*aviso de privacidad[\s\S]*\/terminos acepto/.test((await say(PEPE, "/terminos"))!));
+  const ok = (await say(PEPE, "/terminos acepto"))!;
+  check("/terminos acepto → queda registrada la versión vigente y el panel ya no lo pide", termsAccepted(draft.id) === TERMS_VERSION && /aceptaste/.test(ok) && !/Actualizamos los términos/.test(ok));
+  check("La tienda siguió publicada todo el tiempo", pepeStore().status === "published");
+}
 await say(PEPE, "/vender");
 check("Una tienda publicada no se borra desde el chat", /no se puede borrar/.test((await say(PEPE, "/cancelar"))!) && Boolean(store.getStore(draft.id)));
 

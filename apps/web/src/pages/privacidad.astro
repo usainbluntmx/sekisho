@@ -1,0 +1,61 @@
+---
+import Layout from "../layouts/Layout.astro";
+// El texto vive en Markdown para compararlo fácil con el borrador revisado (sección por sección)
+import { Content } from "../legal/privacidad.md";
+
+const GITHUB = "https://github.com/usainbluntmx/sekisho";
+---
+<Layout
+  title="Aviso de privacidad — Kanjō y Sekisho"
+  description="Aviso de privacidad integral de Zero Two Labs para Kanjō y Sekisho: qué datos tratamos, para qué, con quién y cómo ejercer tus derechos."
+  lang="es"
+>
+  <a class="skip" href="#main">Saltar al contenido</a>
+
+  <header class="nav">
+    <nav class="container nav__inner" aria-label="Principal">
+      <a class="brand" href="/">
+        <span class="seal" aria-hidden="true">関</span>
+        <span>Sekisho</span>
+      </a>
+      <div class="nav__links">
+        <a class="nav__secondary" href="/services/">Services</a>
+        <a class="nav__secondary" href="/metrics/">Metrics</a>
+        <a href={GITHUB}>GitHub</a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main" class="container legal">
+    <h1>Aviso de privacidad integral</h1>
+    <p class="legal__lead">Zero Two Labs — Kanjō y Sekisho</p>
+    <Content />
+  </main>
+
+  <footer class="footer">
+    <div class="container footer__inner">
+      <div class="footer__brand">
+        <span class="seal seal--sm" aria-hidden="true">関</span>
+        <span>Sekisho 関所 · by <a href="https://zerotwolabs.xyz">Zero Two Labs</a></span>
+      </div>
+      <div class="footer__meta"><a href="/">Home</a><a href={GITHUB}>GitHub</a></div>
+    </div>
+  </footer>
+</Layout>
+
+<style>
+  .legal { max-width: 760px; padding-top: 48px; padding-bottom: 80px; line-height: 1.65; }
+  .legal h1 { font-size: 34px; line-height: 1.2; margin: 0 0 6px; }
+  .legal__lead { margin: 0 0 32px; color: var(--muted); }
+  .legal :global(h2) { font-size: 22px; margin: 48px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .legal :global(h3) { font-size: 17px; margin: 28px 0 8px; }
+  .legal :global(p), .legal :global(li) { color: var(--text-2); font-size: 16px; }
+  .legal :global(ul), .legal :global(ol) { padding-left: 22px; }
+  .legal :global(li) { margin: 4px 0; }
+  .legal :global(a) { word-break: break-word; }
+  /* Las tablas se desplazan dentro de su caja en pantallas angostas (sin desborde de la página) */
+  .legal :global(table) { display: block; width: 100%; overflow-x: auto; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+  .legal :global(th), .legal :global(td) { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; min-width: 140px; }
+  .legal :global(th) { background: var(--line-soft); font-weight: 600; }
+  @media (max-width: 640px) { .legal { padding-top: 32px; } .legal h1 { font-size: 28px; } }
+</style>
